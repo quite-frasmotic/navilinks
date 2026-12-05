@@ -1,0 +1,12 @@
+{
+  "name": "navilinks",
+  "private": true,
+  "description": "Scripts only. The services have no npm dependencies.",
+  "scripts": {
+    "dev": "node dev/run.js",
+    "dev:docker": "docker compose -f dev/compose.yaml up --build",
+    "test": "node --test 'test/*.test.js' && python3 -m unittest discover -s test -p 'test_*.py'",
+    "test:docker": "docker compose -f dev/compose.yaml run --rm --build test",
+    "check": "node --check server.js && node --check lib.js && node --check fxdrome.js && node --check grabsong.js && node --check dev/mocks.js && python3 -c \"import ast,sys; ast.parse(open('spotapi/resolver.py').read())\""
+  }
+}

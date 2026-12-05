@@ -1,0 +1,56 @@
+# navilinks: fxdrome and grabsong in one container (one Node process, two ports),
+# plus the spotapi sidecar (Python) for Spotify lookups.
+# Variables come from ./.env (copy .env.example). Reverse-proxy labels: see README.md.
+name: navilinks
+
+services:
+  navilinks:
+    build: .
+    container_name: navilinks
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"   # must be able to write the data dir, quarantine and library
+    environment:
+      MODULES: fxdrome,grabsong
+
+      # Navidrome: container name/port on the shared Docker network for API calls and ffmpeg input
+      # (include the ND_BASEURL path if you set one), public address for links
+      NAVIDROME_URL: http://navidrome:4533
+      NAVIDROME_PUBLIC_URL: https://${NAVIDROME_HOSTNAME?}
+      NAVIDROME_USER: "${NAVIDROME_USER?}"
+      NAVIDROME_PASSWORD: "${NAVIDROME_PASSWORD?}"
+      SITE_NAME: Navidrome
+
+      # ---- fxdrome (port 3000)
+      FXDROME_PUBLIC_URL: https://${FXDROME_HOSTNAME?}
+      EMBED_MODE: audio        # video | audio | audio-video | image  (audio modes are experimental)
+      # Option 2: pre-encode new shares before they are posted (video mode only).
+      # Uses NAVIDROME_USER/NAVIDROME_PASSWORD: use the account that creates your shares.
+      # FXDROME_PREWARM: "true"
+
+      # ---- grabsong (port 3001)
+      GRABSONG_PUBLIC_URL: https://${GRABSONG_HOSTNAME?}
+      GRABSONG_API_KEY: ${GRABSONG_API_KEY?}   # long random string, used by the Apple Shortcut
+      # Sockseek daemon (must be reachable on a shared Docker network; the API has no authentication)
+      SOCKSEEK_URL: http://sockseek:5030
+      # Quarantine: Sockseek writes into a folder Navidrome does NOT scan; grabsong checks each file
+      # (type, ffprobe, length) and moves it into the library. See grabsong.md.
+      # Path INSIDE the Sockseek container; mount ${DOCKER_DATA_DIR}/navilinks/quarantine there.
+      SOCKSEEK_OUTPUT_DIR: /quarantine
+      GRABSONG_QUARANTINE_DIR: /data/quarantine   # the same host folder, inside this container
+      GRABSONG_LIBRARY_DIR: /music/grabbed        # a folder Navidrome scans (mounted below)
+      # SOCKSEEK_PROFILE: music
+      # Optional: once a song is in the library, send Discord's bot to fxdrome for the player embed
+      # GRABSONG_REDIRECT_TO_FXDROME: "true"
+      # Spotify track links are looked up through the spotapi service below
+      SPOTAPI_URL: http://spotapi:8000
+    volumes:
+      - ${DOCKER_DATA_DIR?}/navilinks:/data   # fxdrome/ (MP4 cache), grabsong/ (jobs.json), quarantine/
+      - ${GRABBED_DIR?}:/music/grabbed       # host folder inside your Navidrome music library
+    depends_on:
+      - spotapi
+
+  # Unofficial Spotify web-player access (SpotAPI). Needs outbound internet only; no published ports.
+  spotapi:
+    build: ./spotapi
+    container_name: navilinks-spotapi
+    restart: unless-stopped

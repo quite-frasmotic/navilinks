@@ -1,0 +1,76 @@
+# Local development in Docker, against mock upstreams. No Traefik, no real Navidrome/Sockseek.
+#   docker compose -f dev/compose.yaml up --build
+# fxdrome: http://localhost:3001   grabsong: http://localhost:3002 (API key: dev)
+# Mock Navidrome is published on :4533 so redirects open in a browser.
+name: navilinks-dev
+
+services:
+  mocks:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["node", "mocks.js"]
+    environment:
+      MOCK_HOST: 0.0.0.0
+      MOCK_SOCKSEEK_OUTPUT_DIR: /quarantine
+      MOCK_SOCKSEEK_WRITE_DIR: /quarantine
+    volumes:
+      - ./mocks.js:/app/mocks.js:ro
+      - quarantine:/quarantine
+    ports:
+      - "4533:4533"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/healthz"]
+      interval: 2s
+      retries: 15
+
+  navilinks:
+    build: ..
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      NAVIDROME_URL: http://mocks:4533
+      NAVIDROME_PUBLIC_URL: http://localhost:4533
+      NAVIDROME_USER: dev
+      NAVIDROME_PASSWORD: dev
+      FXDROME_PUBLIC_URL: http://localhost:3001
+      EMBED_MODE: ${EMBED_MODE:-audio}
+      FXDROME_PREWARM: "true"
+      GRABSONG_PUBLIC_URL: http://localhost:3002
+      GRABSONG_API_KEY: dev
+      SOCKSEEK_URL: http://mocks:5030
+      SOCKSEEK_OUTPUT_DIR: /quarantine
+      GRABSONG_QUARANTINE_DIR: /data/quarantine
+      GRABSONG_LIBRARY_DIR: /data/library
+      SPOTAPI_URL: http://mocks:8000
+      APPLE_LOOKUP_URL: http://mocks:8001/lookup
+      SOCKSEEK_POLL_MS: 500
+      SCAN_POLL_MS: 1000
+      START_ON_HUMAN_VISIT: "true"
+      # GRABSONG_REDIRECT_TO_FXDROME: "true"
+    volumes:
+      - quarantine:/data/quarantine
+    tmpfs:
+      - /data:mode=1777           # writable for any PUID; the quarantine volume is mounted inside it
+      - /data/library:mode=1777   # GRABSONG_LIBRARY_DIR (a real library mount in production)
+    ports:
+      - "3001:3000"
+      - "3002:3001"
+    depends_on:
+      mocks:
+        condition: service_healthy
+
+  # Runs the test suite on the production Node version (node:22-alpine + ffmpeg).
+  #   docker compose -f dev/compose.yaml run --rm test
+  test:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM node:22-alpine
+        RUN apk add --no-cache ffmpeg python3
+    working_dir: /repo
+    command: ["sh", "-c", "node --test 'test/*.test.js' && python3 -m unittest discover -s test -p 'test_*.py'"]
+    volumes:
+      - ..:/repo:ro
+
+volumes:
+  quarantine:
