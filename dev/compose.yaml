@@ -6,15 +6,22 @@ name: navilinks-dev
 
 services:
   mocks:
-    image: node:22-alpine
-    working_dir: /app
-    command: ["node", "mocks.js"]
-    environment:
-      MOCK_HOST: 0.0.0.0
-      MOCK_SOCKSEEK_OUTPUT_DIR: /quarantine
-      MOCK_SOCKSEEK_WRITE_DIR: /quarantine
+    build:
+      context: ..
+      dockerfile_inline: |
+        FROM golang:1.27-alpine AS build
+        WORKDIR /src
+        COPY go.mod go.sum ./
+        RUN go mod download
+        COPY cmd ./cmd
+        COPY internal ./internal
+        COPY dev/main.go ./dev/
+        RUN CGO_ENABLED=0 go build -o /dev-mocks ./dev
+
+        FROM alpine:3
+        COPY --from=build /dev-mocks /usr/local/bin/dev-mocks
+        CMD ["dev-mocks", "-mocks-only", "-host", "0.0.0.0", "-sockseek-write-dir", "/quarantine", "-sockseek-output-dir", "/quarantine"]
     volumes:
-      - ./mocks.js:/app/mocks.js:ro
       - quarantine:/quarantine
     ports:
       - "4533:4533"
@@ -58,19 +65,41 @@ services:
       mocks:
         condition: service_healthy
 
-  # Runs the test suite on the production Node version (node:22-alpine + ffmpeg).
-  #   docker compose -f dev/compose.yaml run --rm test
+  # All tests in Linux: go vet, go test (unit tests and the HTTP suite), spotapi tests (Python).
+  #   docker compose -f dev/compose.yaml run --rm --build test
   test:
     profiles: [test]
     build:
       context: .
       dockerfile_inline: |
-        FROM node:22-alpine
+        FROM golang:1.27-alpine
         RUN apk add --no-cache ffmpeg python3
-    working_dir: /repo
-    command: ["sh", "-c", "node --test 'tests/*.test.js' && python3 -m unittest discover -s tests -p 'test_*.py'"]
+    working_dir: /src
+    command: ["sh", "-c", "go vet ./... && go test ./... && python3 -m unittest discover -s tests -p 'test_*.py'"]
     volumes:
-      - ..:/repo:ro
+      - ..:/src:ro
+      - gocache:/root/.cache
+      - gomod:/go/pkg/mod
+
+  # The same with Go's race detector, which also builds the binary under test with -race.
+  #   docker compose -f dev/compose.yaml run --rm --build test-race
+  test-race:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM golang:1.27-bookworm
+        RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+    working_dir: /src
+    environment:
+      GORACE: halt_on_error=1
+    command: ["go", "test", "-race", "./..."]
+    volumes:
+      - ..:/src:ro
+      - gocache:/root/.cache
+      - gomod:/go/pkg/mod
 
 volumes:
   quarantine:
+  gocache:
+  gomod:

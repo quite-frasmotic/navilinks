@@ -1,11 +1,12 @@
-# navilinks: fxdrome and grabsong in one container (one Node process, two ports),
+# navilinks: fxdrome and grabsong in one container (one Go process, two ports),
 # plus the spotapi sidecar (Python) for Spotify lookups.
 # Variables come from ./.env (copy .env.example). Reverse-proxy labels: see README.md.
+# Images are built by GitHub Actions (.github/workflows/images.yml); latest is master.
 name: navilinks
 
 services:
   navilinks:
-    build: .
+    image: ghcr.io/quite-frasmotic/navilinks:latest
     container_name: navilinks
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"   # must be able to write the data dir, quarantine and library
@@ -33,7 +34,7 @@ services:
       # Sockseek daemon (must be reachable on a shared Docker network; the API has no authentication)
       SOCKSEEK_URL: http://sockseek:5030
       # Quarantine: Sockseek writes into a folder Navidrome does NOT scan; grabsong checks each file
-      # (type, ffprobe, length) and moves it into the library. See grabsong.md.
+      # (type, ffprobe, length) and moves it into the library. See README.md.
       # Path INSIDE the Sockseek container; mount ${DOCKER_DATA_DIR}/navilinks/quarantine there.
       SOCKSEEK_OUTPUT_DIR: /quarantine
       GRABSONG_QUARANTINE_DIR: /data/quarantine   # the same host folder, inside this container
@@ -47,10 +48,28 @@ services:
       - ${DOCKER_DATA_DIR?}/navilinks:/data   # fxdrome/ (MP4 cache), grabsong/ (jobs.json), quarantine/
       - ${GRABBED_DIR?}:/music/grabbed       # host folder inside your Navidrome music library
     depends_on:
-      - spotapi
+      spotapi:
+        condition: service_healthy
+    # navilinks must share a network with Navidrome, Sockseek and Traefik. If they are on an
+    # external network (see the bottom of this file), uncomment these lines. "default" keeps
+    # navilinks on this project's own network, where it reaches spotapi.
+    # networks:
+    #   - default
+    #   - media
 
   # Unofficial Spotify web-player access (SpotAPI). Needs outbound internet only; no published ports.
   spotapi:
-    build: ./spotapi
+    image: ghcr.io/quite-frasmotic/navilinks-spotapi:latest
     container_name: navilinks-spotapi
     restart: unless-stopped
+    healthcheck:   # check every 2 s while starting, so navilinks does not wait 30 s
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
+# An existing network that Navidrome, Sockseek and Traefik are on (`docker network ls`).
+# Replace "media" with its name, and uncomment together with the networks lines above.
+# networks:
+#   media:
+#     external: true

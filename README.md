@@ -1,63 +1,71 @@
 # navilinks
 
-Link handlers for a self-hosted Navidrome, aimed at Discord embeds. Two modules, run by one Node
-process in one container, each on its own port and hostname:
+Link handlers for a self-hosted Navidrome, aimed at Discord. One Go process in one container,
+two modules on their own ports and hostnames:
 
-| Module | Host | Port | Purpose |
-|---|---|---|---|
-| [fxdrome](fxdrome.md) | fxdrome.example.com | 3000 | Discord-friendly embeds (with inline player) for Navidrome share links |
-| [grabsong](grabsong.md) | grabsong.example.com | 3001 | Apple Music / Spotify song links that download into Navidrome via Sockseek and turn into shares |
+- **fxdrome** (port 3000): embeds for Navidrome share links. Swap the host,
+  `https://navidrome.example.com/share/AbC123` → `https://fxdrome.example.com/share/AbC123`, and
+  Discord shows title, artist, album, cover art and (depending on the mode) a player. People who open
+  the link are redirected to the real share; `?direct` forces that, `?t=N` picks track N of an album.
+- **grabsong** (port 3001): song links that end up in your library. Swap the host of an Apple Music
+  or Spotify song link, `https://music.apple.com/us/song/x/1798345540` →
+  `https://grabsong.example.com/us/song/x/1798345540`. When Discord unfurls it, grabsong looks the
+  song up, checks Navidrome, otherwise downloads it with the Sockseek daemon, waits for Navidrome to
+  scan it and creates a share. The embed shows how far it got (green: OK so far, red: failed); the
+  link itself redirects to the share once it exists. An HTTP API does the same for Apple Shortcuts.
 
-Spotify lookups go through `spotapi`, a separate Python container (the SpotAPI library is Python-only).
-
-## Layout
-
-```
-server.js        entry point: reads MODULES, validates config, starts the modules; --healthcheck
-lib.js           shared code: bot detection, HTML escaping, Subsonic auth, HTTP helpers
-fxdrome.js       fxdrome module          fxdrome.md    its documentation
-grabsong.js      grabsong module         grabsong.md   its documentation
-spotapi/         Python sidecar for Spotify metadata
-Dockerfile       node:22-alpine + ffmpeg, runs server.js
-compose.yaml     navilinks + spotapi (no reverse-proxy labels; see below)
-dev/             mocks.js (fake upstreams), run.js, compose.yaml
-tests/           node:test suites, unittest for spotapi/resolver.py
-```
-
-Still zero npm dependencies and no build step. `package.json` only holds scripts.
+Spotify metadata comes from `spotapi`, a small Python sidecar around the unofficial SpotAPI library.
 
 ## Deploying
 
 ```sh
 cp .env.example .env        # fill in
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
-The `navilinks` container runs as `${PUID}:${PGID}` from `.env` (default `1000:1000`). That user
-must be able to write `${DOCKER_DATA_DIR}/navilinks` and `GRABBED_DIR`, and delete files Sockseek
-writes into the quarantine: run Sockseek as the same user, or share a group and make the folders
-group-writable. If a folder is not writable, grabsong stops at start-up and says which one.
+Images are built by GitHub Actions on every push (tests first), for amd64 and arm64:
+`ghcr.io/quite-frasmotic/navilinks` and `ghcr.io/quite-frasmotic/navilinks-spotapi`. `latest` is
+`master`; branches and commits also get tags (`go-rewrite`, `sha-<short>`). New GitHub packages are
+private: make both public in their package settings, or log the VM in once with a token that has
+`read:packages` (`echo <token> | docker login ghcr.io -u quite-frasmotic --password-stdin`).
 
-Before the first start, set up the quarantine (details in [grabsong.md](grabsong.md#quarantine)):
+**Networks.** `navilinks` must share a Docker network with Traefik, Navidrome (`navidrome:4533`) and
+Sockseek (`sockseek:5030`). Add those networks to `compose.yaml` (`networks:` with `external: true`).
+Never route anything to spotapi or Sockseek; Sockseek's API has no authentication.
+
+**Folders and user.** The container runs as `$PUID:$PGID` (default 1000:1000) and needs to write
+`$DOCKER_DATA_DIR/navilinks` (MP4 cache, `jobs.json`, quarantine) and `$GRABBED_DIR` (a folder inside
+the Navidrome library). It also deletes files Sockseek writes, so run Sockseek as the same user or share
+a group with group-writable folders. grabsong refuses to start if a folder is not writable.
 
 ```sh
-set -a; . ./.env; set +a    # load the values from .env
+set -a; . ./.env; set +a
 mkdir -p "$DOCKER_DATA_DIR/navilinks/quarantine" "$GRABBED_DIR"
 sudo chown -R "${PUID:-1000}:${PGID:-1000}" "$DOCKER_DATA_DIR/navilinks" "$GRABBED_DIR"
 ```
 
-and in Sockseek's compose file, mount `$DOCKER_DATA_DIR/navilinks/quarantine` at `/quarantine`
-(the `SOCKSEEK_OUTPUT_DIR` in `compose.yaml`). That folder must not be inside the Navidrome library.
+**Quarantine.** Sockseek writes to a folder Navidrome does not scan: mount
+`$DOCKER_DATA_DIR/navilinks/quarantine` at `/quarantine` in Sockseek's compose file. grabsong checks
+each download before moving it into `$GRABBED_DIR`: the path stays inside the quarantine (no `..`,
+no symlinks); the extension is in `ALLOWED_EXTENSIONS` and the size under `MAX_FILE_MB`; `ffprobe` reads
+it with the format forced from the extension and file access only (so a playlist renamed to `.mp3`
+cannot make it open other files); exactly one audio stream (plus optional cover art); length within
+`DURATION_TOLERANCE_S` of the song. Rejected files are deleted and the job fails with the reason.
+Existing library files are never overwritten. This does not catch files crafted to exploit bugs in
+Navidrome's or ffmpeg's parsers; keeping those updated is the defence there.
 
-`MODULES=fxdrome` or `MODULES=grabsong` runs only one module. A configuration error in either module
-stops the whole process at start-up, with every error listed. A crash in one module takes the other
-down too; `restart: unless-stopped` brings both back.
+**Sockseek profile** (recommended), so wrong file types and lengths are not downloaded at all. In
+`sockseek.conf`, then set `SOCKSEEK_PROFILE: navilinks`:
 
-### Reverse proxy (Traefik)
+```ini
+[navilinks]
+format = flac,mp3,m4a,ogg,opus,wav,aiff,wv
+length-tol = 8
+```
 
-`compose.yaml` has no labels; add your own. One container serves two hosts on two ports, so each
-router names its service explicitly (without `.service=`, Traefik cannot tell which port a router uses).
-Recommended, matching the entrypoint/certresolver names used on the VM:
+(`format` and `length-tol` are Sockseek 4.0 options; check with `sockseek --profile help`.)
+
+**Traefik.** One container serves two hosts on two ports, so each router names its service:
 
 ```yaml
 services:
@@ -76,88 +84,89 @@ services:
       - traefik.http.services.grabsong.loadbalancer.server.port=3001
 ```
 
-Both hosts must be reachable over HTTPS from the internet (Discord fetches them directly). Do not
-route anything to spotapi or Sockseek.
+Both hosts must be reachable over HTTPS from the internet; Discord fetches them directly. Do not set
+Navidrome's `ND_SHAREURL` to fxdrome: Navidrome also uses it for the share player's audio and cover
+URLs, which fxdrome does not serve.
 
-### Migrating from the separate fxdrome/grabsong containers
+Check: `curl -A Discordbot https://fxdrome.example.com/share/<id>` and
+`curl -A Discordbot https://grabsong.example.com/us/song/x/<apple track id>`.
 
-1. Stop the old containers, before pulling this version (the old folders no longer exist in it, but
-   these commands work from any directory):
-   `docker compose -p fxdrome down && docker compose -p grabsong down`.
-   This also removes `grabsong-spotapi`, which the new compose file recreates.
-2. Rename variables in your `.env` (table below) and add `GRABBED_DIR`, `PUID`, `PGID`
-   (see `.env.example`). Set up the quarantine as described above; Sockseek's output moves from
-   `/navidrome/grabbed` to `/quarantine`.
-3. Move the data under the single mount point `${DOCKER_DATA_DIR}/navilinks` (mounted at `/data`).
-   The container runs as `$PUID:$PGID` (default 1000:1000), which must own it:
+## Configuration
 
-   ```sh
-   D=/path/to/docker/data
-   mkdir -p "$D/navilinks"
-   mv "$D/fxdrome" "$D/navilinks/fxdrome"      # MP4 cache (optional: it rebuilds itself)
-   mv "$D/grabsong" "$D/navilinks/grabsong"    # jobs.json
-   sudo chown -R "${PUID:-1000}:${PGID:-1000}" "$D/navilinks"
-   ```
-4. Add the reverse-proxy labels (above), then `docker compose up -d --build` here.
-5. The containers are now `navilinks` and `navilinks-spotapi`, on the network `navilinks_default`.
-   Traefik, Navidrome and Sockseek must share a network with `navilinks`, as before; re-attach them if they were connected to the old `fxdrome_default` /
-   `grabsong_default` networks. Check with `docker network inspect`.
+Set in `compose.yaml` / `.env`. `MODULES=fxdrome` or `grabsong` runs one module; a configuration error
+stops start-up with every error listed.
 
-| Old | New |
-|---|---|
-| fxdrome `NAVIDROME_INTERNAL_URL` | `NAVIDROME_URL` (shared) |
-| fxdrome `EMBED_PUBLIC_URL` | `FXDROME_PUBLIC_URL` |
-| grabsong `EMBED_PUBLIC_URL` | `GRABSONG_PUBLIC_URL` |
-| fxdrome `NAVIDROME_USER`/`PASSWORD` present → prewarm | `FXDROME_PREWARM=true` (credentials are shared) |
-| fxdrome `WARM_WAIT_MS` | `FXDROME_WARM_WAIT_MS` |
-| grabsong `WARM_WAIT_MS` | `GRABSONG_WARM_WAIT_MS` |
-| fxdrome `CACHE_DIR` (`/data/cache`) | `FXDROME_CACHE_DIR` (`/data/fxdrome`) |
-| grabsong `DATA_DIR` (`/data`) | `GRABSONG_DATA_DIR` (`/data/grabsong`) |
-| grabsong `API_KEY` | `GRABSONG_API_KEY` |
-| grabsong `FXDROME_URL` | `GRABSONG_REDIRECT_TO_FXDROME=true` + `FXDROME_PUBLIC_URL` |
-| `PORT` | `FXDROME_PORT` (3000), `GRABSONG_PORT` (3001) |
+| Variable | Default | |
+|---|---|---|
+| `NAVIDROME_URL` | required | Navidrome on the Docker network (include any `ND_BASEURL` path) |
+| `NAVIDROME_PUBLIC_URL` | required | Navidrome's public URL, for links |
+| `NAVIDROME_USER`, `NAVIDROME_PASSWORD` | required for grabsong | Subsonic account; shares are owned by it. `startScan` may need an admin |
+| `FXDROME_PUBLIC_URL`, `GRABSONG_PUBLIC_URL` | from headers | Set both; otherwise taken from `X-Forwarded-Host`, which clients control |
+| `EMBED_MODE` | `audio` | `audio`: `og:audio` on Navidrome's stream. `audio-video`: also as `og:video`. `video`: MP4 of cover + audio (ffmpeg). `image`: no player. Which ones Discord plays is untested |
+| `FXDROME_PREWARM` | `false` | Video mode: poll `getShares` and encode new shares before they are posted |
+| `VIDEO_SIZE`, `AUDIO_BITRATE` | `640`, `128k` | Video output |
+| `MAX_DURATION_S`, `MAX_VIDEO_MB` | `600`, `10` | Longer tracks are cut; larger videos fall back to no player |
+| `FFMPEG_JOBS`, `CACHE_TTL_HOURS` | `2`, `168` | Concurrent encodes; cached MP4 lifetime |
+| `SITE_NAME`, `THEME_COLOR` | `Navidrome`, `#5b5fd5` | Embed branding |
+| `GRABSONG_API_KEY` | unset | API disabled without it (`openssl rand -hex 32`) |
+| `SOCKSEEK_URL`, `SOCKSEEK_PROFILE` | `http://sockseek:5030`, unset | Daemon address; profile to apply |
+| `SOCKSEEK_OUTPUT_DIR` | unset | The quarantine as Sockseek sees it |
+| `GRABSONG_QUARANTINE_DIR`, `GRABSONG_LIBRARY_DIR` | unset | The quarantine and the library folder as navilinks sees them. Unset: no checks, downloads go straight to the library |
+| `ALLOWED_EXTENSIONS`, `MAX_FILE_MB` | audio types, `500` | Quarantine limits |
+| `DURATION_TOLERANCE_S` | `8` | Library matching and the quarantine length check |
+| `MAX_NEW_JOBS_PER_HOUR` | `30` | Cap on new downloads (shared by links and the API) |
+| `START_ON_HUMAN_VISIT` | `false` | Let browsers start downloads, not only link unfurlers |
+| `GRABSONG_REDIRECT_TO_FXDROME` | `false` | Once shared, send Discord's bot to fxdrome for the player embed |
+| `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
+| `SPOTAPI_URL` | `http://spotapi:8000` | The sidecar |
 
-Everything else keeps its name.
+## HTTP API and Apple Shortcut
 
-## Local development
+All endpoints need `Authorization: Bearer <GRABSONG_API_KEY>` (or `X-API-Key`). Bodies up to 8 KiB.
 
-`dev/mocks.js` fakes Navidrome, Sockseek, iTunes Lookup and spotapi (seed data in `SEED`). The fakes
-follow the shapes the code parses; they are not recordings of the real services.
+- `POST /api/grab` with JSON `{"url": "..."}`, a form field `url`, or the URL as plain text.
+  `?wait=N` waits up to N seconds (max 120) for the result; `?retry=1` retries a failed job now.
+- `GET /api/jobs/<id>` (e.g. `apple-1798345540`), `GET /api/jobs` (the 25 most recent).
+
+Answers have `state`, a ready-to-show `message` (`✅ Artist — Title is in your library: <link>`),
+`track`, `shareUrl` and `error`.
+
+Shortcut: turn on **Show in Share Sheet** (URLs). **Get Contents of URL**:
+`https://grabsong.example.com/api/grab?wait=45`, POST, header `Authorization: Bearer <key>`, JSON body
+with a field `url` = **Shortcut Input**. Then **Get Dictionary Value** `message` and **Show
+Notification**. Untested on a device; if it times out, use `wait=0` and the song continues in the
+background.
+
+## Development
+
+Needs Go 1.27 (`brew install go`) and ffmpeg. `internal/mocks` fakes Navidrome, Sockseek, iTunes and
+spotapi (seed data in `internal/mocks/seed.go`).
 
 ```sh
-npm run dev                 # node --watch server.js + mocks; ffmpeg on PATH for video mode
-npm run dev:docker          # same, built from the Dockerfile
+go run ./dev                                    # mocks + navilinks on :3001 (fxdrome), :3002 (grabsong)
+docker compose -f dev/compose.yaml up --build   # the same in Docker
 curl -A Discordbot http://localhost:3001/share/demo1
-curl -A Discordbot http://localhost:3002/us/song/fresh-download/222222222
-curl -H 'Authorization: Bearer dev' http://localhost:3002/api/jobs
+curl -A Discordbot http://localhost:3002/us/song/x/222222222
+go test ./...                                   # unit tests + HTTP suite (tests/); -race works too
+python3 -m unittest discover -s tests -p 'test_*.py'   # spotapi
+docker compose -f dev/compose.yaml run --rm --build test   # everything, in Linux
 ```
 
-fxdrome is on :3001, grabsong on :3002, mock Navidrome on :4533. `EMBED_MODE=audio npm run dev`
-switches the fxdrome mode. Seeded shares: `demo1`, `nocover`, `album` (12 tracks), `expired` (410).
-Seeded Apple IDs: `111111111` (in the library), `222222222` (downloads, appears after a scan),
-`333333333` (Sockseek finds nothing).
+Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in the library),
+`222222222` (downloads), `333333333` (not found). API key `dev`.
 
-## Tests
+## Security and limitations
 
-```sh
-npm test                    # node --test + python unittest
-npm run test:docker         # same, in node:22-alpine with ffmpeg
-npm run check               # syntax only
-```
-
-The module tests start `server.js` with one module enabled against in-process mocks and test it over
-HTTP. fxdrome video tests are skipped without ffmpeg. Nothing has been tested against real Discord,
-Navidrome, Sockseek, Apple or Spotify.
-
-## Security
-
-- Soulseek downloads land in a quarantine folder and only reach the library after a type, ffprobe
-  and length check ([grabsong.md](grabsong.md#quarantine)).
-- Share IDs, track tokens, Apple/Spotify IDs and country codes are checked with strict regexes before
-  they reach a URL or ffmpeg; ffmpeg is spawned without a shell; all HTML output is escaped.
-- Bot detection is by User-Agent, which anyone can fake. Anyone who knows the grabsong hostname can start
-  downloads. `MAX_NEW_JOBS_PER_HOUR` is one budget shared with the API, so faked bot requests can use it
-  up and block the Apple Shortcut until it frees. Anyone with a share ID can trigger fxdrome encodes
-  (one per track via `?t`).
-- Set `FXDROME_PUBLIC_URL` and `GRABSONG_PUBLIC_URL`. When unset, the public URL comes from the
-  `X-Forwarded-Host`/`Host` header, which a client controls.
+- Input that reaches a URL or ffmpeg (share IDs, track tokens, Apple/Spotify IDs) is checked with
+  strict patterns; ffmpeg runs without a shell; all HTML is escaped.
+- Link unfurlers are recognised by User-Agent, which anyone can fake: anyone who knows the grabsong
+  host can start downloads and use up the hourly cap (which also blocks the API until it frees).
+  Anyone with a share ID can trigger fxdrome encodes.
+- Single songs only; Apple album links work only with `?i=<trackId>`.
+- Library matching ignores "(feat. …)" and " - Remaster" suffixes and accents, and compares artist
+  words and length, so another edition can count as a match (or be missed and downloaded again).
+- Discord caches embeds: the embed shows the state when it was fetched; the link shows the live state.
+- Depends on unofficial or experimental interfaces: Navidrome's share page markup, SpotAPI (Spotify's
+  web player), Sockseek's daemon API.
+- Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify; all testing
+  used the mocks.
