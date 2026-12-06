@@ -21,7 +21,7 @@ spotapi/         Python sidecar for Spotify metadata
 Dockerfile       node:22-alpine + ffmpeg, runs server.js
 compose.yaml     navilinks + spotapi (no reverse-proxy labels; see below)
 dev/             mocks.js (fake upstreams), run.js, compose.yaml
-test/            node:test suites, unittest for spotapi/resolver.py
+tests/           node:test suites, unittest for spotapi/resolver.py
 ```
 
 Still zero npm dependencies and no build step. `package.json` only holds scripts.
