@@ -5,7 +5,7 @@
 //
 //	fxdrome    http://localhost:3001
 //	grabsong   http://localhost:3002   (API key: dev)
-//	mocks      Navidrome :4533, Sockseek :5030, spotapi :8000, iTunes :8001
+//	mocks      Navidrome :4533, Sockseek :5030, spotify :8000, iTunes :8001
 //
 // EMBED_MODE and GRABSONG_REDIRECT_TO_FXDROME are taken from the environment.
 // Data goes to dev/.data (git-ignored); downloads pass the quarantine into dev/.data/library.
@@ -90,7 +90,7 @@ func main() {
 		"SOCKSEEK_OUTPUT_DIR":          *outputDir,
 		"GRABSONG_QUARANTINE_DIR":      quarantine,
 		"GRABSONG_LIBRARY_DIR":         library,
-		"SPOTAPI_URL":                  "http://127.0.0.1:8000",
+		"SPOTIFY_URL":                  "http://127.0.0.1:8000",
 		"APPLE_LOOKUP_URL":             "http://127.0.0.1:8001/lookup",
 		"SOCKSEEK_POLL_MS":             "500",
 		"SCAN_POLL_MS":                 "1000",
@@ -119,7 +119,7 @@ func startMocks(host, outputDir, writeDir string) {
 	}{
 		{"navidrome", 4533, nd},
 		{"sockseek", 5030, sk},
-		{"spotapi", 8000, mocks.NewSpotapi(mocks.SeedSpotify)},
+		{"spotify", 8000, mocks.NewSpotify(mocks.SeedSpotify)},
 		{"itunes", 8001, mocks.NewITunes(mocks.SeedApple)},
 	} {
 		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, m.port))
@@ -132,7 +132,7 @@ func startMocks(host, outputDir, writeDir string) {
 			handler.ServeHTTP(w, r)
 		}))
 	}
-	log.Printf("[mock] navidrome :4533  sockseek :5030  spotapi :8000  itunes :8001  (on %s)", host)
+	log.Printf("[mock] navidrome :4533  sockseek :5030  spotify :8000  itunes :8001  (on %s)", host)
 }
 
 func firstNonEmpty(values ...string) string {

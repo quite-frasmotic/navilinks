@@ -39,7 +39,7 @@ type Config struct {
 
 	FxdromeURL     string // when set, bots are redirected to fxdrome once a share exists
 	APIKey         string
-	SpotapiURL     string
+	SpotifyURL     string
 	AppleLookupURL string
 
 	DataDir           string
@@ -104,7 +104,7 @@ func (s *Server) Configure(getenv func(string) string) []string {
 		SockseekOutputDir:  getenv("SOCKSEEK_OUTPUT_DIR"),
 		SockseekProfile:    getenv("SOCKSEEK_PROFILE"),
 		APIKey:             getenv("GRABSONG_API_KEY"),
-		SpotapiURL:         env.URL(or("SPOTAPI_URL", "http://spotapi:8000")),
+		SpotifyURL:         env.URL(or("SPOTIFY_URL", "https://open.spotify.com")),
 		AppleLookupURL:     or("APPLE_LOOKUP_URL", "https://itunes.apple.com/lookup"),
 		DataDir:            or("GRABSONG_DATA_DIR", "/data/grabsong"),
 		WarmWait:           millis("GRABSONG_WARM_WAIT_MS", 3500),

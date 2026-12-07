@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -71,63 +72,70 @@ func (it *ITunes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"resultCount": len(results), "results": results})
 }
 
-// SpotifyTrack is a song the mock spotapi sidecar knows.
+// SpotifyTrack is a song the mock Spotify embed page knows. The real page has no album name.
 type SpotifyTrack struct {
-	Artist      string `json:"artist"`
-	Title       string `json:"title"`
-	Album       string `json:"album"`
-	DurationSec int    `json:"durationSec"`
-	Year        string `json:"year"`
-	Cover       string `json:"cover"`
+	Artist      string
+	Title       string
+	DurationSec int
+	Year        string
+	Cover       string
 }
 
-// Spotapi fakes the spotapi sidecar (GET /track/<id>).
-type Spotapi struct {
+// Spotify fakes Spotify's embed page (GET /embed/track/<id>).
+type Spotify struct {
 	mu       sync.Mutex
 	tracks   map[string]SpotifyTrack
 	requests []string
 }
 
-// NewSpotapi returns a mock that knows the given tracks, keyed by Spotify ID.
-func NewSpotapi(tracks map[string]SpotifyTrack) *Spotapi {
-	return &Spotapi{tracks: tracks}
+// NewSpotify returns a mock that knows the given tracks, keyed by Spotify ID.
+func NewSpotify(tracks map[string]SpotifyTrack) *Spotify {
+	return &Spotify{tracks: tracks}
 }
 
 // Forget removes a track, so lookups for it fail.
-func (sp *Spotapi) Forget(id string) { sp.mu.Lock(); delete(sp.tracks, id); sp.mu.Unlock() }
+func (sp *Spotify) Forget(id string) { sp.mu.Lock(); delete(sp.tracks, id); sp.mu.Unlock() }
 
 // Requests returns the paths of all requests.
-func (sp *Spotapi) Requests() []string {
+func (sp *Spotify) Requests() []string {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	return append([]string(nil), sp.requests...)
 }
 
-var spotifyTrackPath = regexp.MustCompile(`^/track/([A-Za-z0-9]{22})$`)
+var spotifyEmbedPath = regexp.MustCompile(`^/embed/track/([A-Za-z0-9]{22})$`)
 
-func (sp *Spotapi) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (sp *Spotify) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	sp.mu.Lock()
 	sp.requests = append(sp.requests, p)
 	sp.mu.Unlock()
-	if p == "/healthz" {
-		writeJSON(w, 200, map[string]bool{"ok": true})
-		return
-	}
-	m := spotifyTrackPath.FindStringSubmatch(p)
-	if m == nil {
-		writeJSON(w, 404, map[string]string{"error": "not found"})
-		return
-	}
+	m := spotifyEmbedPath.FindStringSubmatch(p)
 	sp.mu.Lock()
-	t, ok := sp.tracks[m[1]]
+	t, ok := sp.tracks[m1(m)]
 	sp.mu.Unlock()
 	if !ok {
-		writeJSON(w, 502, map[string]string{"error": "NotFound: mock has no such track"})
+		http.NotFound(w, r)
 		return
 	}
-	writeJSON(w, 200, map[string]any{
-		"artists": []string{t.Artist}, "artist": t.Artist, "title": t.Title, "album": t.Album,
-		"durationSec": t.DurationSec, "year": t.Year, "cover": t.Cover,
-	})
+	images := []map[string]any{{"url": "https://i.scdn.co/image/small", "maxWidth": 64}}
+	if t.Cover != "" {
+		images = append(images, map[string]any{"url": t.Cover, "maxWidth": 640})
+	}
+	data, _ := json.Marshal(map[string]any{"props": map[string]any{"pageProps": map[string]any{"state": map[string]any{"data": map[string]any{"entity": map[string]any{
+		"type": "track", "id": m[1], "name": t.Title, "title": t.Title,
+		"artists":        []map[string]string{{"name": t.Artist}},
+		"releaseDate":    map[string]string{"isoString": t.Year + "-01-01T00:00:00Z"},
+		"duration":       t.DurationSec * 1000,
+		"visualIdentity": map[string]any{"image": images},
+	}}}}}})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html><html><body><script id="__NEXT_DATA__" type="application/json">%s</script></body></html>`, data)
+}
+
+func m1(m []string) string {
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }

@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 navilinks: link handlers for a self-hosted Navidrome, aimed at Discord. One Go binary runs two
 modules on two ports: **fxdrome** (3000, OpenGraph embeds for Navidrome share links) and
 **grabsong** (3001, Apple Music/Spotify song link → Sockseek download → Navidrome share, plus an HTTP
-API). A Python sidecar, `spotapi/`, does Spotify lookups. README.md covers deployment and every
-environment variable.
+API). `internal/spotgo` reads Spotify's embed page for song metadata (no album name). README.md covers
+deployment and every environment variable.
 
 ## Commands
 
@@ -16,7 +16,6 @@ go test ./...                                    # unit tests + HTTP suite (test
 go test -race ./...                              # also builds the binary under test with -race
 go test ./tests/ -run 'TestGrabsongQuarantine/symlink'   # one HTTP test
 go test ./internal/grabsong -run TestParseLink           # one unit test
-python3 -m unittest discover -s tests -p 'test_*.py'     # spotapi sidecar
 go run ./dev                                     # mocks + both modules: fxdrome :3001, grabsong :3002 (API key dev)
 EMBED_MODE=video go run ./dev
 docker compose -f dev/compose.yaml run --rm --build test       # everything, in Linux
@@ -69,10 +68,10 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
     a request. Many tests match exact log lines and error messages, so change the code and the
     assertion together.
 - **Mocks.** `internal/mocks` (fake Navidrome with real Subsonic token checks, Sockseek, iTunes,
-  spotapi; seed data in `seed.go`) must not import any service package, so a shared bug can't hide
+  Spotify's embed page; seed data in `seed.go`) must not import any service package, so a shared bug can't hide
   in both.
 - **Images.** `.github/workflows/images.yml` runs the tests, then pushes
-  `ghcr.io/quite-frasmotic/navilinks` and `-spotapi` for amd64/arm64 on every push. Every branch
+  `ghcr.io/quite-frasmotic/navilinks` for amd64/arm64 on every push. Every branch
   gets its own tag; `latest` is only built from `master`. `compose.yaml` pulls `:latest`, while
   `dev/compose.yaml` builds locally.
 

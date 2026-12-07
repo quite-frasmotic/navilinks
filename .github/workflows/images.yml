@@ -1,7 +1,6 @@
 # On every push: run the tests, then build the images and push them to GitHub Container Registry.
 #
 #   ghcr.io/quite-frasmotic/navilinks          (Dockerfile)
-#   ghcr.io/quite-frasmotic/navilinks-spotapi  (spotapi/Dockerfile)
 #
 # Tags: the branch name (e.g. go-rewrite), sha-<short sha>, and latest for master.
 name: images
@@ -27,14 +26,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: go vet ./...
       - run: go test ./...
-      - run: python -m unittest discover -s tests -p 'test_*.py'
 
   image:
     needs: test
@@ -43,9 +38,7 @@ jobs:
       matrix:
         include:
           - name: navilinks
-            context: .
-          - name: navilinks-spotapi
-            context: spotapi
+            file: Dockerfile
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -66,7 +59,8 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.context }}
+          context: .
+          file: ${{ matrix.file }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

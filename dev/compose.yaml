@@ -47,7 +47,7 @@ services:
       SOCKSEEK_OUTPUT_DIR: /quarantine
       GRABSONG_QUARANTINE_DIR: /data/quarantine
       GRABSONG_LIBRARY_DIR: /data/library
-      SPOTAPI_URL: http://mocks:8000
+      SPOTIFY_URL: http://mocks:8000
       APPLE_LOOKUP_URL: http://mocks:8001/lookup
       SOCKSEEK_POLL_MS: 500
       SCAN_POLL_MS: 1000
@@ -65,7 +65,7 @@ services:
       mocks:
         condition: service_healthy
 
-  # All tests in Linux: go vet, go test (unit tests and the HTTP suite), spotapi tests (Python).
+  # All tests in Linux: go vet, go test (unit tests and the HTTP suite).
   #   docker compose -f dev/compose.yaml run --rm --build test
   test:
     profiles: [test]
@@ -73,9 +73,9 @@ services:
       context: .
       dockerfile_inline: |
         FROM golang:1.27-alpine
-        RUN apk add --no-cache ffmpeg python3
+        RUN apk add --no-cache ffmpeg
     working_dir: /src
-    command: ["sh", "-c", "go vet ./... && go test ./... && python3 -m unittest discover -s tests -p 'test_*.py'"]
+    command: ["sh", "-c", "go vet ./... && go test ./..."]
     volumes:
       - ..:/src:ro
       - gocache:/root/.cache

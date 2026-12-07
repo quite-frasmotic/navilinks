@@ -14,7 +14,8 @@ two modules on their own ports and hostnames:
   scan it and creates a share. The embed shows how far it got (green: OK so far, red: failed); the
   link itself redirects to the share once it exists. An HTTP API does the same for Apple Shortcuts.
 
-Spotify metadata comes from `spotapi`, a small Python sidecar around the unofficial SpotAPI library.
+Spotify metadata comes from Spotify's public embed page (`internal/spotgo`, no API key). It gives
+title, artists, year, length and cover, but no album name.
 
 ## Deploying
 
@@ -24,14 +25,14 @@ docker compose pull && docker compose up -d
 ```
 
 Images are built by GitHub Actions on every push (tests first), for amd64 and arm64:
-`ghcr.io/quite-frasmotic/navilinks` and `ghcr.io/quite-frasmotic/navilinks-spotapi`. `latest` is
+`ghcr.io/quite-frasmotic/navilinks`. `latest` is
 `master`; branches and commits also get tags (`go-rewrite`, `sha-<short>`). New GitHub packages are
-private: make both public in their package settings, or log the VM in once with a token that has
+private: make it public in its package settings, or log the VM in once with a token that has
 `read:packages` (`echo <token> | docker login ghcr.io -u quite-frasmotic --password-stdin`).
 
 **Networks.** `navilinks` must share a Docker network with Traefik, Navidrome (`navidrome:4533`) and
 Sockseek (`sockseek:5030`). Add those networks to `compose.yaml` (`networks:` with `external: true`).
-Never route anything to spotapi or Sockseek; Sockseek's API has no authentication.
+Never route anything to Sockseek; its API has no authentication.
 
 **Folders and user.** The container runs as `$PUID:$PGID` (default 1000:1000) and needs to write
 `$DOCKER_DATA_DIR/navilinks` (MP4 cache, `jobs.json`, quarantine) and `$GRABBED_DIR` (a folder inside
@@ -118,7 +119,7 @@ stops start-up with every error listed.
 | `START_ON_HUMAN_VISIT` | `false` | Let browsers start downloads, not only link unfurlers |
 | `GRABSONG_REDIRECT_TO_FXDROME` | `false` | Once shared, send Discord's bot to fxdrome for the player embed |
 | `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
-| `SPOTAPI_URL` | `http://spotapi:8000` | The sidecar |
+| `SPOTIFY_URL` | `https://open.spotify.com` | Where the embed page is read (for tests) |
 
 ## HTTP API and Apple Shortcut
 
@@ -140,7 +141,7 @@ background.
 ## Development
 
 Needs Go 1.27 (`brew install go`) and ffmpeg. `internal/mocks` fakes Navidrome, Sockseek, iTunes and
-spotapi (seed data in `internal/mocks/seed.go`).
+Spotify's embed page (seed data in `internal/mocks/seed.go`).
 
 ```sh
 go run ./dev                                    # mocks + navilinks on :3001 (fxdrome), :3002 (grabsong)
@@ -148,7 +149,6 @@ docker compose -f dev/compose.yaml up --build   # the same in Docker
 curl -A Discordbot http://localhost:3001/share/demo1
 curl -A Discordbot http://localhost:3002/us/song/x/222222222
 go test ./...                                   # unit tests + HTTP suite (tests/); -race works too
-python3 -m unittest discover -s tests -p 'test_*.py'   # spotapi
 docker compose -f dev/compose.yaml run --rm --build test   # everything, in Linux
 ```
 
@@ -166,7 +166,7 @@ Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in
 - Library matching ignores "(feat. …)" and " - Remaster" suffixes and accents, and compares artist
   words and length, so another edition can count as a match (or be missed and downloaded again).
 - Discord caches embeds: the embed shows the state when it was fetched; the link shows the live state.
-- Depends on unofficial or experimental interfaces: Navidrome's share page markup, SpotAPI (Spotify's
-  web player), Sockseek's daemon API.
+- Depends on unofficial or experimental interfaces: Navidrome's share page markup, Spotify's embed page
+  (`internal/spotgo`), Sockseek's daemon API.
 - Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify; all testing
   used the mocks.

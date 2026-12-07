@@ -1,6 +1,6 @@
 // Package mocks fakes the services navilinks talks to, for local development and tests:
 // Navidrome (share pages, artwork, streams, Subsonic API), the Sockseek daemon, Apple's
-// iTunes Lookup API and the spotapi sidecar.
+// iTunes Lookup API and Spotify's embed page.
 //
 // The response shapes follow what navilinks parses; they are not recordings of the real
 // services. The package deliberately shares no code with navilinks itself, so a bug in

@@ -1,5 +1,4 @@
-# navilinks: fxdrome and grabsong in one container (one Go process, two ports),
-# plus the spotapi sidecar (Python) for Spotify lookups.
+# navilinks: fxdrome and grabsong in one container (one Go process, two ports).
 # Variables come from ./.env (copy .env.example). Reverse-proxy labels: see README.md.
 # Images are built by GitHub Actions (.github/workflows/images.yml); latest is master.
 name: navilinks
@@ -42,31 +41,13 @@ services:
       # SOCKSEEK_PROFILE: music
       # Optional: once a song is in the library, send Discord's bot to fxdrome for the player embed
       # GRABSONG_REDIRECT_TO_FXDROME: "true"
-      # Spotify track links are looked up through the spotapi service below
-      SPOTAPI_URL: http://spotapi:8000
     volumes:
       - ${DOCKER_DATA_DIR?}/navilinks:/data   # fxdrome/ (MP4 cache), grabsong/ (jobs.json), quarantine/
       - ${GRABBED_DIR?}:/music/grabbed       # host folder inside your Navidrome music library
-    depends_on:
-      spotapi:
-        condition: service_healthy
     # navilinks must share a network with Navidrome, Sockseek and Traefik. If they are on an
-    # external network (see the bottom of this file), uncomment these lines. "default" keeps
-    # navilinks on this project's own network, where it reaches spotapi.
+    # external network (see the bottom of this file), uncomment these lines.
     # networks:
-    #   - default
     #   - media
-
-  # Unofficial Spotify web-player access (SpotAPI). Needs outbound internet only; no published ports.
-  spotapi:
-    image: ghcr.io/quite-frasmotic/navilinks-spotapi:latest
-    container_name: navilinks-spotapi
-    restart: unless-stopped
-    healthcheck:   # check every 2 s while starting, so navilinks does not wait 30 s
-      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
-      interval: 30s
-      start_period: 30s
-      start_interval: 2s
 
 # An existing network that Navidrome, Sockseek and Traefik are on (`docker network ls`).
 # Replace "media" with its name, and uncomment together with the networks lines above.

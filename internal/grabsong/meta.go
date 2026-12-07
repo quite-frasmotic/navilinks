@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/quite-frasmotic/navilinks/internal/spotgo"
 )
 
 // Meta is what grabsong knows about a song from Apple or Spotify.
@@ -77,26 +79,15 @@ func (s *Server) resolveApple(ctx context.Context, link Link) (*Meta, error) {
 	return nil, userErr(fmt.Sprintf("Song not found in the %s Apple Music storefront", strings.ToUpper(link.CC)))
 }
 
-// resolveSpotify asks the spotapi sidecar (unofficial web-player endpoints, no API key).
+// resolveSpotify reads Spotify's public embed page (unofficial, no API key). It has no album name.
 func (s *Server) resolveSpotify(ctx context.Context, link Link) (*Meta, error) {
-	res, err := getWithTimeout(ctx, s.cfg.SpotapiURL+"/track/"+link.ID, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	t, err := (&spotgo.Client{BaseURL: s.cfg.SpotifyURL}).Track(ctx, link.ID)
 	if err != nil {
-		return nil, userErr("Could not reach the Spotify lookup service", err)
+		return nil, userErr("Spotify lookup failed", err.Error())
 	}
-	defer res.Body.Close()
-	var data struct {
-		Meta
-		Error string `json:"error"`
-	}
-	json.NewDecoder(res.Body).Decode(&data) // a broken body is reported by the status below
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		detail := data.Error
-		if detail == "" {
-			detail = fmt.Sprintf("HTTP %d", res.StatusCode)
-		}
-		return nil, userErr("Spotify lookup failed", detail)
-	}
-	return &data.Meta, nil
+	return &Meta{Artist: t.Artist, Title: t.Title, DurationSec: t.DurationSec, Year: t.Year, Cover: t.Cover}, nil
 }
 
 func getWithTimeout(ctx context.Context, u string, timeout time.Duration) (*http.Response, error) {

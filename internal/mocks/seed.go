@@ -20,12 +20,12 @@ var (
 	}
 	SeedLibrary = []Song{{ID: "song-1", Title: "Test Pattern", Artist: "The Mockingbirds", Album: "Fixtures", Duration: 187}}
 	SeedApple   = map[string]AppleTrack{
-		"111111111": {Artist: "The Mockingbirds", Title: "Test Pattern", Album: "Fixtures", DurationSec: 187, Year: "2024"},   // in the library
-		"222222222": {Artist: "Stub Collective", Title: "Fresh Download", Album: "New Stuff", DurationSec: 201, Year: "2025"}, // downloads
-		"333333333": {Artist: "Nobody", Title: "Unfindable", Album: "Void", DurationSec: 150, Year: "2025"},                   // Sockseek finds nothing
+		"111111111": {Artist: "The Mockingbirds", Title: "Test Pattern", Album: "Fixtures", DurationSec: 187, Year: "2024"}, // in the library
+		"222222222": {Artist: "Stub Collective", Title: "Fresh Download", DurationSec: 201, Year: "2025"},                   // downloads
+		"333333333": {Artist: "Nobody", Title: "Unfindable", Album: "Void", DurationSec: 150, Year: "2025"},                 // Sockseek finds nothing
 	}
 	SeedSpotify = map[string]SpotifyTrack{
-		"4uLU6hMCjMI75M1A2tKUQC": {Artist: "Stub Collective", Title: "Fresh Download", Album: "New Stuff", DurationSec: 201, Year: "2025"},
+		"4uLU6hMCjMI75M1A2tKUQC": {Artist: "Stub Collective", Title: "Fresh Download", DurationSec: 201, Year: "2025"},
 	}
 )
 

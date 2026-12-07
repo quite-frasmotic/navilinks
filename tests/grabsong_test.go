@@ -41,7 +41,7 @@ type gs struct {
 	nd      *mocks.Navidrome
 	sk      *mocks.Sockseek
 	itunes  *mocks.ITunes
-	spotapi *mocks.Spotapi
+	spotify *mocks.Spotify
 	svc     *service
 	env     map[string]string
 	dataDir string
@@ -96,8 +96,8 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 		tracks[k] = v
 	}
 	g.itunes = mocks.NewITunes(tracks)
-	g.spotapi = mocks.NewSpotapi(map[string]mocks.SpotifyTrack{
-		spotifyID: {Artist: "Stub Collective", Title: "Fresh Download", Album: "New Stuff", DurationSec: 201, Year: "2025", Cover: "https://i.scdn.co/image/x"},
+	g.spotify = mocks.NewSpotify(map[string]mocks.SpotifyTrack{
+		spotifyID: {Artist: "Stub Collective", Title: "Fresh Download", DurationSec: 201, Year: "2025", Cover: "https://i.scdn.co/image/x"},
 	})
 
 	g.env = map[string]string{
@@ -106,7 +106,7 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 		"NAVIDROME_USER":        "dev",
 		"NAVIDROME_PASSWORD":    "dev",
 		"SOCKSEEK_URL":          serve(t, g.sk),
-		"SPOTAPI_URL":           serve(t, g.spotapi),
+		"SPOTIFY_URL":           serve(t, g.spotify),
 		"APPLE_LOOKUP_URL":      serve(t, g.itunes) + "/lookup",
 		"GRABSONG_PUBLIC_URL":   gsPublic,
 		"GRABSONG_API_KEY":      apiKey,
@@ -294,11 +294,11 @@ func TestGrabsongLinkVisits(t *testing.T) {
 			return json.Unmarshal(b, &saved) == nil && len(saved) > 0 && saved[0]["state"] == "done"
 		})
 	})
-	t.Run("Spotify links resolve through spotapi", func(t *testing.T) {
+	t.Run("Spotify links resolve through the embed page", func(t *testing.T) {
 		g := newGrabsong(t, gsOptions{})
 		m := metaTags(botGet(t, g.svc.URL+"/track/"+spotifyID).Body)
 		equal(t, tag(m, "og:image"), "https://i.scdn.co/image/x")
-		equal(t, strings.Join(g.spotapi.Requests(), ","), "/track/"+spotifyID)
+		equal(t, strings.Join(g.spotify.Requests(), ","), "/embed/track/"+spotifyID)
 		g.waitState("spotify-"+spotifyID, "done")
 	})
 	t.Run("START_ON_HUMAN_VISIT lets a browser start the job", func(t *testing.T) {
@@ -400,13 +400,13 @@ func TestGrabsongFailures(t *testing.T) {
 		g.grab(map[string]any{"url": apple("200")})
 		g.waitState("apple-200", "done")
 	})
-	t.Run("Apple lookup HTTP errors and spotapi errors are reported", func(t *testing.T) {
+	t.Run("Apple lookup HTTP errors and Spotify errors are reported", func(t *testing.T) {
 		t.Parallel()
 		g := newGrabsong(t, gsOptions{})
 		g.itunes.Fail(503)
 		g.grab(map[string]any{"url": apple("100")})
 		equal(t, g.waitState("apple-100", "failed")["error"], any("Apple Music lookup failed"))
-		g.spotapi.Forget(spotifyID)
+		g.spotify.Forget(spotifyID)
 		g.grab(map[string]any{"url": "https://open.spotify.com/track/" + spotifyID})
 		equal(t, g.waitState("spotify-"+spotifyID, "failed")["error"], any("Spotify lookup failed"))
 	})
