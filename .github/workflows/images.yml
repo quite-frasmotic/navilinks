@@ -1,14 +1,17 @@
-# On every push: run the tests, then build the images and push them to GitHub Container Registry.
+# On every push to master (and v* tags): run the tests, then build the image and push it to GitHub
+# Container Registry. Pull requests into master run the tests only.
 #
 #   ghcr.io/quite-frasmotic/navilinks          (Dockerfile)
 #
-# Tags: the branch name (e.g. go-rewrite), sha-<short sha>, and latest for master.
+# Tags: latest and sha-<short sha> for master, <version> for v* tags.
 name: images
 
 on:
   push:
-    branches: ["**"]
+    branches: [master]
     tags: ["v*"]
+  pull_request:
+    branches: [master]
 
 permissions:
   contents: read
@@ -33,6 +36,7 @@ jobs:
 
   image:
     needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -53,7 +57,6 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
           tags: |
-            type=ref,event=branch
             type=semver,pattern={{version}}
             type=sha
             type=raw,value=latest,enable={{is_default_branch}}

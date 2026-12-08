@@ -71,8 +71,9 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
   Spotify's embed page; seed data in `seed.go`) must not import any service package, so a shared bug can't hide
   in both.
 - **Images.** `.github/workflows/images.yml` runs the tests, then pushes
-  `ghcr.io/quite-frasmotic/navilinks` for amd64/arm64 on every push. Every branch
-  gets its own tag; `latest` is only built from `master`. `compose.yaml` pulls `:latest`, while
+  `ghcr.io/quite-frasmotic/navilinks` for amd64/arm64 on every push to `master` (tagged `latest`
+  and `sha-<short>`) and on `v*` tags. Pull requests into `master` run the tests only; other
+  branches don't trigger CI. `compose.yaml` pulls `:latest`, while
   `dev/compose.yaml` builds locally.
 
 ## Conventions

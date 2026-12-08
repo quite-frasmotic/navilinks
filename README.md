@@ -24,9 +24,9 @@ cp .env.example .env        # fill in
 docker compose pull && docker compose up -d
 ```
 
-Images are built by GitHub Actions on every push (tests first), for amd64 and arm64:
-`ghcr.io/quite-frasmotic/navilinks`. `latest` is
-`master`; branches and commits also get tags (`go-rewrite`, `sha-<short>`). New GitHub packages are
+Images are built by GitHub Actions on every push to `master` (tests first), for amd64 and arm64:
+`ghcr.io/quite-frasmotic/navilinks`. `latest` is `master`; each build is also tagged `sha-<short>`,
+and `v*` git tags get a version tag. Pull requests into `master` run the tests only. New GitHub packages are
 private: make it public in its package settings, or log the VM in once with a token that has
 `read:packages` (`echo <token> | docker login ghcr.io -u quite-frasmotic --password-stdin`).
 
