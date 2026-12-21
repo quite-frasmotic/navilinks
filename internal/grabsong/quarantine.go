@@ -109,7 +109,7 @@ func (s *Server) verifyAndMove(ctx context.Context, g grab, download downloaded)
 
 	reject := func(reason string, detail any) error {
 		os.Remove(file)
-		pruneEmpty(filepath.Dir(file), q)
+		pruneSongFolders(g, file, q)
 		return userErr("Download rejected: "+reason, detail)
 	}
 
@@ -185,7 +185,7 @@ func (s *Server) verifyAndMove(ctx context.Context, g grab, download downloaded)
 		os.Remove(file)
 		log.Printf("[%s] verified (%s, %s, %d s) -> %s", g.key, info.Format.FormatName, stream.CodecName, int(math.Round(duration)), dest)
 	}
-	pruneEmpty(filepath.Dir(file), q)
+	pruneSongFolders(g, file, q)
 	return dest, nil
 }
 
@@ -281,6 +281,25 @@ func linkOrCopy(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// pruneSongFolders removes the empty folders a song leaves behind. An album's are removed once
+// all its tracks are done, as the other tracks may be about to use them.
+func pruneSongFolders(g grab, file, root string) {
+	if g.folder == "" {
+		pruneEmpty(filepath.Dir(file), root)
+	}
+}
+
+// pruneEmptyBelow removes dir and the folders in it, except those that have files.
+func pruneEmptyBelow(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			pruneEmptyBelow(filepath.Join(dir, entry.Name()))
+		}
+	}
+	os.Remove(dir)
 }
 
 // pruneEmpty removes empty folders from dir up to, but not including, root.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +117,9 @@ func (s *Server) downloadMissing(ctx context.Context, job *Job) {
 		})
 	}
 	wg.Wait()
+	if s.cfg.QuarantineDir != "" {
+		pruneEmptyBelow(filepath.Join(s.cfg.QuarantineDir, folder))
+	}
 }
 
 func (s *Server) downloadTrack(ctx context.Context, g grab) (libraryPath string, err error) {
@@ -202,11 +206,11 @@ func safeName(s string) string {
 	return s
 }
 
-// outputDir is where Sockseek is told to write. Without a quarantine that is the library
-// itself, so albums get their subfolder here; otherwise verifyAndMove creates it.
+// outputDir is where Sockseek is told to write. Albums get their own folder, in the quarantine too,
+// so that cleaning up does not remove folders other jobs are using.
 func (s *Server) outputDir(folder string) string {
-	if s.cfg.SockseekOutputDir == "" || s.cfg.QuarantineDir != "" {
-		return s.cfg.SockseekOutputDir
+	if s.cfg.SockseekOutputDir == "" {
+		return ""
 	}
 	return path.Join(s.cfg.SockseekOutputDir, folder)
 }
