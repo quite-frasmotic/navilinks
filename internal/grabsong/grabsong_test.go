@@ -21,6 +21,18 @@ func TestParseLink(t *testing.T) {
 		"https://gs.example.com/a-b.bandcamp.com/album/c-d/":                 "bandcamp-a-b.album.c-d https://a-b.bandcamp.com/album/c-d",
 		"https://gs.example.com/https://a-b.bandcamp.com/album/c-d":          "bandcamp-a-b.album.c-d https://a-b.bandcamp.com/album/c-d",
 	}
+	for in, want := range map[string]string{
+		"https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL3817D41C7D841E23": "youtube-dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		"https://music.youtube.com/watch?v=-aB_4w9WgXc&si=x":                  "youtube--aB_4w9WgXc https://www.youtube.com/watch?v=-aB_4w9WgXc",
+		"https://youtu.be/dQw4w9WgXcQ?si=x":                                   "youtube-dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		"https://www.youtube.com/shorts/dQw4w9WgXcQ":                          "youtube-dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		"https://music.youtube.com/playlist?list=PL3817D41C7D841E23":          "youtube-playlist.PL3817D41C7D841E23 https://www.youtube.com/playlist?list=PL3817D41C7D841E23",
+		"https://music.youtube.com/browse/MPREb_dcYZhAh5urI":                  "youtube-album.MPREb_dcYZhAh5urI https://music.youtube.com/browse/MPREb_dcYZhAh5urI",
+		"https://gs.example.com/https://youtu.be/dQw4w9WgXcQ":                 "youtube-dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		"https://gs.example.com/https://music.apple.com/us/song/x/100":        "apple-100 https://music.apple.com/us/song/x/100",
+	} {
+		cases[in] = want
+	}
 	for in, want := range cases {
 		l := parseLink(in)
 		if l == nil || l.Key+" "+l.Origin != want {
@@ -29,7 +41,8 @@ func TestParseLink(t *testing.T) {
 	}
 	for _, bad := range []string{"not a url", "/us/song/x/1", "https://music.apple.com/us/album/x/999", "https://x/usa/song/x/1", "https://x/track/tooshort",
 		"https://a.bandcamp.com/", "https://a.bandcamp.com/album/", "https://a.bandcamp.com/album/x%2F..", "https://a.bandcamp.com/merch/x",
-		"https://a.bandcamp.com.evil.test/album/x", "https://a.b.bandcamp.com/album/x", "https://bandcamp.com/album/x"} {
+		"https://a.bandcamp.com.evil.test/album/x", "https://a.b.bandcamp.com/album/x", "https://bandcamp.com/album/x",
+		"https://www.youtube.com/", "https://www.youtube.com/watch?v=short", "https://www.youtube.com/playlist?list=WL", "https://music.youtube.com/browse/UCuAXFkgsw1L7xaCfnd5JJOw", "https://www.youtube.com/@somebody"} {
 		if l := parseLink(bad); l != nil {
 			t.Errorf("parseLink(%q) = %+v, want nil", bad, l)
 		}

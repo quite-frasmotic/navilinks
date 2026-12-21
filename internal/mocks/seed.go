@@ -35,6 +35,17 @@ var (
 			{Title: "Unfindable Signal", DurationSec: 142}, // Sockseek finds nothing
 		}},
 	}
+	SeedYouTube = &YouTube{
+		Videos: map[string]YouTubeVideo{
+			"mockvideo01": {Title: "Stub Collective - Fresh Download (Official Video)", Channel: "Stub Collective", DurationSec: 260},
+			"mockvideo03": {Title: "Fresh Download", Channel: "The Mockingbirds - Topic", DurationSec: 200, LabelInfo: "Fixtures"},
+			"mockvideo02": {Title: "Test Pattern", Channel: "The Mockingbirds - Topic", DurationSec: 187, LabelInfo: "Fixtures"}, // in the library
+		},
+		Playlists: map[string]YouTubePlaylist{
+			"OLAK5uy_mockalbum": {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"mockvideo02", "mockvideo03"}},
+			"PLmockplaylist":    {Title: "Mock Mix", VideoIDs: []string{"mockvideo01", "mockvideo02"}},
+		},
+	}
 )
 
 func albumTracks() []Track {

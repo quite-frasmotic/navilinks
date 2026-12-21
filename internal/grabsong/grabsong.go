@@ -1,4 +1,4 @@
-// Package grabsong turns Apple Music, Spotify and Bandcamp links into Navidrome library additions.
+// Package grabsong turns Apple Music, Spotify, YouTube and Bandcamp links into Navidrome library additions.
 //
 // Swap the host of a song link for grabsong's host, or put grabsong's host in front of a
 // Bandcamp link (its host names the artist). Discord's unfurler requests it, which
@@ -39,11 +39,13 @@ type Config struct {
 	SockseekOutputDir string // path inside the Sockseek container; empty = its default
 	SockseekProfile   string
 
-	FxdromeURL     string // when set, bots are redirected to fxdrome once a share exists
-	APIKey         string
-	SpotifyURL     string
-	AppleLookupURL string
-	BandcampURL    string // {artist} stands for the subdomain
+	FxdromeURL      string // when set, bots are redirected to fxdrome once a share exists
+	APIKey          string
+	SpotifyURL      string
+	AppleLookupURL  string
+	YouTubeURL      string
+	YouTubeMusicURL string
+	BandcampURL     string // {artist} stands for the subdomain
 
 	DataDir           string
 	WarmWait          time.Duration
@@ -110,6 +112,8 @@ func (s *Server) Configure(getenv func(string) string) []string {
 		APIKey:             getenv("GRABSONG_API_KEY"),
 		SpotifyURL:         env.URL(or("SPOTIFY_URL", "https://open.spotify.com")),
 		AppleLookupURL:     or("APPLE_LOOKUP_URL", "https://itunes.apple.com/lookup"),
+		YouTubeURL:         env.URL(or("YOUTUBE_URL", "https://www.youtube.com")),
+		YouTubeMusicURL:    env.URL(or("YOUTUBE_MUSIC_URL", "https://music.youtube.com")),
 		BandcampURL:        env.URL(or("BANDCAMP_URL", "https://{artist}.bandcamp.com")),
 		DataDir:            or("GRABSONG_DATA_DIR", "/data/grabsong"),
 		WarmWait:           millis("GRABSONG_WARM_WAIT_MS", 3500),

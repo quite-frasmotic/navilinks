@@ -14,6 +14,7 @@ import (
 
 	"github.com/quite-frasmotic/navilinks/internal/bandcamp"
 	"github.com/quite-frasmotic/navilinks/internal/spotgo"
+	"github.com/quite-frasmotic/navilinks/internal/youtube"
 )
 
 // Meta is what grabsong knows about a song, or about an album (Title is then its name).
@@ -32,6 +33,8 @@ func (s *Server) resolveMeta(ctx context.Context, link Link) (*Meta, error) {
 		return s.resolveApple(ctx, link)
 	case "bandcamp":
 		return s.resolveBandcampTrack(ctx, link)
+	case "youtube":
+		return s.resolveYouTube(ctx, link)
 	}
 	return s.resolveSpotify(ctx, link)
 }
@@ -117,8 +120,28 @@ func (s *Server) resolveBandcampTrack(ctx context.Context, link Link) (*Meta, er
 	return trackMeta(release, release.Tracks[0]), nil
 }
 
-// resolveAlbum returns an album and its tracks. Its length is that of all tracks.
+// resolveAlbum returns an album or playlist and its tracks. Its length is that of all tracks, or
+// 0 when some are unknown.
 func (s *Server) resolveAlbum(ctx context.Context, link Link) (*Meta, []AlbumTrack, error) {
+	resolve := s.resolveBandcampAlbum
+	if link.Source == "youtube" {
+		resolve = s.resolveYouTubePlaylist
+	}
+	album, tracks, err := resolve(ctx, link)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, t := range tracks {
+		if t.Meta.DurationSec == 0 {
+			album.DurationSec = 0
+			break
+		}
+		album.DurationSec += t.Meta.DurationSec
+	}
+	return album, tracks, nil
+}
+
+func (s *Server) resolveBandcampAlbum(ctx context.Context, link Link) (*Meta, []AlbumTrack, error) {
 	release, err := s.bandcampRelease(ctx, link)
 	if err != nil {
 		return nil, nil, err
@@ -129,13 +152,48 @@ func (s *Server) resolveAlbum(ctx context.Context, link Link) (*Meta, []AlbumTra
 	if len(release.Tracks) > maxAlbumTracks {
 		return nil, nil, userErr(fmt.Sprintf("This album has more than %d tracks", maxAlbumTracks))
 	}
-	album := &Meta{Artist: release.Artist, Title: release.Album, Year: release.Year, Cover: release.Cover}
 	var tracks []AlbumTrack
 	for _, t := range release.Tracks {
 		tracks = append(tracks, AlbumTrack{Meta: trackMeta(release, t)})
-		album.DurationSec += t.DurationSec
 	}
-	return album, tracks, nil
+	return &Meta{Artist: release.Artist, Title: release.Album, Year: release.Year, Cover: release.Cover}, tracks, nil
+}
+
+const youtubeTimeout = 20 * time.Second
+
+func (s *Server) youtube() *youtube.Client {
+	return &youtube.Client{BaseURL: s.cfg.YouTubeURL, MusicURL: s.cfg.YouTubeMusicURL}
+}
+
+func (s *Server) resolveYouTube(ctx context.Context, link Link) (*Meta, error) {
+	ctx, cancel := context.WithTimeout(ctx, youtubeTimeout)
+	defer cancel()
+	t, err := s.youtube().Video(ctx, link.ID)
+	if err != nil {
+		return nil, userErr("YouTube lookup failed", err)
+	}
+	return youtubeMeta(*t), nil
+}
+
+func (s *Server) resolveYouTubePlaylist(ctx context.Context, link Link) (*Meta, []AlbumTrack, error) {
+	ctx, cancel := context.WithTimeout(ctx, youtubeTimeout)
+	defer cancel()
+	p, err := s.youtube().Playlist(ctx, link.ID)
+	if err != nil {
+		return nil, nil, userErr("YouTube lookup failed", err)
+	}
+	if p.Truncated || len(p.Tracks) > maxAlbumTracks {
+		return nil, nil, userErr(fmt.Sprintf("This playlist has more than %d tracks", maxAlbumTracks))
+	}
+	var tracks []AlbumTrack
+	for _, t := range p.Tracks {
+		tracks = append(tracks, AlbumTrack{Meta: youtubeMeta(t)})
+	}
+	return &Meta{Artist: p.Artist, Title: p.Title, Year: p.Year, Cover: p.Cover}, tracks, nil
+}
+
+func youtubeMeta(t youtube.Track) *Meta {
+	return &Meta{Artist: t.Artist, Title: t.Title, Album: t.Album, DurationSec: t.DurationSec, Year: t.Year, Cover: t.Cover}
 }
 
 func trackMeta(release *bandcamp.Release, t bandcamp.Track) *Meta {

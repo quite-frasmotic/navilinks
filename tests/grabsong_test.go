@@ -45,6 +45,25 @@ var bandcampPages = map[string]mocks.BandcampPage{
 }
 
 const (
+	youtubeAlbum = "OLAK5uy_mockalbum"
+	albumQuery   = `{"artist":"The Mockingbirds","title":"Fresh Download","album":"Fixtures","length":200}`
+)
+
+var youtubeMock = &mocks.YouTube{
+	Videos: map[string]mocks.YouTubeVideo{
+		"musicvideo1": {Title: "Stub Collective - Fresh Download (Official Video) [4K]", Channel: "Stub Collective", DurationSec: 300},
+		"albumtrack1": {Title: "Fresh Download (feat. Stub)", Channel: "The Mockingbirds - Topic", DurationSec: 200, LabelInfo: "Fixtures"},
+		"labelupload": {Title: "Test Pattern", Channel: "The Mockingbirds - Topic", DurationSec: 187, LabelInfo: "Fixtures"},
+	},
+	Playlists: map[string]mocks.YouTubePlaylist{
+		youtubeAlbum:        {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"labelupload", "albumtrack1"}},
+		"MPREb_mockalbum11": {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"labelupload", "albumtrack1"}},
+		"PLmixedplaylist":   {Title: "My Mix", VideoIDs: []string{"musicvideo1", "labelupload"}},
+		"PLmuchtoolong123":  {Title: "Long", VideoIDs: slices.Repeat([]string{"labelupload"}, 101)},
+	},
+}
+
+const (
 	albumURL = "https://mocks.bandcamp.com/album/fixtures"
 	albumJob = "bandcamp-mocks.album.fixtures"
 )
@@ -127,6 +146,8 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 		"SPOTIFY_URL":           serve(t, g.spotify),
 		"APPLE_LOOKUP_URL":      serve(t, g.itunes) + "/lookup",
 		"BANDCAMP_URL":          serve(t, mocks.NewBandcamp(bandcampPages)) + "/{artist}",
+		"YOUTUBE_URL":           serve(t, youtubeMock),
+		"YOUTUBE_MUSIC_URL":     serve(t, youtubeMock),
 		"GRABSONG_PUBLIC_URL":   gsPublic,
 		"GRABSONG_API_KEY":      apiKey,
 		"GRABSONG_DATA_DIR":     g.dataDir,
@@ -696,6 +717,57 @@ func TestGrabsongBandcamp(t *testing.T) {
 		folder := filepath.Join(d.lib, "The Mockingbirds - Fixtures_ A_B")
 		equal(t, strings.Join(files(d.lib), "\n"), strings.Join([]string{folder, filepath.Join(folder, "02 - Colour Bars.wav"), filepath.Join(folder, "03 - Sign_Off.wav")}, "\n"))
 		equal(t, len(files(d.q)), 0, "files left in quarantine")
+	})
+}
+
+func TestGrabsongYouTube(t *testing.T) {
+	t.Parallel()
+	library := map[string]string{"SOCKSEEK_OUTPUT_DIR": "/music"}
+	t.Run("a music video becomes a song search without the video's length", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{})
+		m := metaTags(botGet(t, g.svc.URL+"/watch?v=musicvideo1&t=5").Body)
+		equal(t, tag(m, "og:title"), "✅ Stub Collective — Fresh Download")
+		equal(t, tag(m, "og:image"), "https://i.ytimg.com/vi/musicvideo1/hqdefault.jpg")
+		g.waitState("youtube-musicvideo1", "done")
+		equal(t, string(g.sk.Submitted()[0]), `{"job":{"kind":"Song","songQuery":{"artist":"Stub Collective","title":"Fresh Download"}}}`)
+	})
+	t.Run("a label's upload is matched in the library with album and length", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{})
+		j := g.grab(map[string]any{"url": "https://youtu.be/labelupload?si=x", "wait": 5})
+		equal(t, j["state"], any("done"), j["error"])
+		equal(t, fmt.Sprint(j["track"]), fmt.Sprint(map[string]any{"artist": "The Mockingbirds", "title": "Test Pattern", "album": "Fixtures", "durationSec": 187.0}))
+		equal(t, len(g.sk.Submitted()), 0)
+	})
+	for name, c := range map[string]struct{ path, id, folder, query string }{
+		"an album":               {"playlist?list=" + youtubeAlbum, "youtube-playlist." + youtubeAlbum, "The Mockingbirds - Fixtures", albumQuery},
+		"an album's browse link": {"browse/MPREb_mockalbum11", "youtube-album.MPREb_mockalbum11", "The Mockingbirds - Fixtures", albumQuery},
+		"a playlist": {"playlist?list=PLmixedplaylist", "youtube-playlist.PLmixedplaylist", "Various Artists - My Mix",
+			`{"artist":"Stub Collective","title":"Fresh Download"}`},
+	} {
+		t.Run(name+" goes into one subfolder", func(t *testing.T) {
+			t.Parallel()
+			g := newGrabsong(t, gsOptions{env: library})
+			j := g.grab(map[string]any{"url": "https://music.youtube.com/" + c.path, "wait": 10})
+			equal(t, j["state"], any("done"), j["error"])
+			equal(t, j["id"], any(c.id))
+			equal(t, len(g.sk.Submitted()), 1)
+			contains(t, string(g.sk.Submitted()[0]), `"outputParentDir":"/music/`+c.folder+`"`)
+			contains(t, string(g.sk.Submitted()[0]), `"songQuery":`+c.query)
+			equal(t, len(g.nd.Hits("/rest/createShare")[0].Query["id"]), 2, "shared songs")
+		})
+	}
+	t.Run("reports links that cannot be used", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{})
+		for link, want := range map[string]string{
+			"https://youtu.be/unavailable":                           "YouTube lookup failed",
+			"https://www.youtube.com/playlist?list=PLdoesnotexist":   "YouTube lookup failed",
+			"https://www.youtube.com/playlist?list=PLmuchtoolong123": "This playlist has more than 100 tracks",
+		} {
+			equal(t, g.grab(map[string]any{"url": link, "wait": 5})["error"], any(want))
+		}
 	})
 }
 

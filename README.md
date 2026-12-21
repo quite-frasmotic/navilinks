@@ -10,7 +10,7 @@ two modules on their own ports and hostnames:
 - **grabsong** (port 3001): song links that end up in your library. Put its host in front of a
   Bandcamp track or album link, `https://artist.bandcamp.com/album/x` →
   `https://grabsong.example.com/artist.bandcamp.com/album/x`, or swap the host of an Apple Music
-  song or Spotify track link,
+  song, Spotify track, or YouTube / YouTube Music video, album or playlist link,
   `https://music.apple.com/us/song/x/1798345540` →
   `https://grabsong.example.com/us/song/x/1798345540`. When Discord unfurls it, grabsong looks the
   song up, checks Navidrome, otherwise downloads it with the Sockseek daemon, waits for Navidrome to
@@ -19,11 +19,18 @@ two modules on their own ports and hostnames:
 
 Spotify metadata comes from Spotify's public embed page (`internal/spotgo`, no API key). It gives
 title, artists, year, length and cover, but no album name. Bandcamp metadata comes from the data
-embedded in its public pages (`internal/bandcamp`). The audio always comes from Soulseek.
+embedded in its public pages (`internal/bandcamp`), YouTube metadata from its watch pages and
+YouTube Music's playlist pages (`internal/youtube`). The audio always comes from Soulseek.
 
-**Albums.** For a Bandcamp album, each track Navidrome does
+**YouTube.** `/watch?v=`, `/shorts/`, `youtu.be`, `/playlist?list=` and YouTube Music's
+`/browse/MPREb_…` album links work. Labels' uploads ("Artist - Topic", most of YouTube Music) name
+artist, title, album and length exactly, and so do album pages. For other videos artist and title are
+worked out from the video title and channel, and the length is not compared, as music videos are often
+longer than the song. A video link inside a playlist means just that video.
+
+**Albums.** For a Bandcamp album, YouTube Music album or YouTube playlist, each track Navidrome does
 not have yet is downloaded separately (three at a time) and saved as
-`<Artist> - <Album>/<NN> - <Title>.<ext>`.
+`<Artist> - <Album>/<NN> - <Title>.<ext>` (`Various Artists - <Playlist>/…` for mixed playlists).
 Tracks already in the library stay where they are. One share covers the whole album. If some tracks
 fail, the rest are shared and the embed says how many are there; the API's `retry=1` tries the missing
 ones again. Without the quarantine, the subfolder needs `SOCKSEEK_OUTPUT_DIR` and Sockseek picks the
@@ -140,6 +147,8 @@ stops start-up with every error listed.
 | `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
 | `SPOTIFY_URL` | `https://open.spotify.com` | Where the embed page is read (for tests) |
 | `BANDCAMP_URL` | `https://{artist}.bandcamp.com` | Where Bandcamp pages are read (for tests) |
+| `YOUTUBE_URL` | `https://www.youtube.com` | Where YouTube pages are read (for tests) |
+| `YOUTUBE_MUSIC_URL` | `https://music.youtube.com` | Where YouTube playlists and albums are read (for tests) |
 
 ## HTTP API and Apple Shortcut
 
@@ -161,7 +170,7 @@ background.
 ## Development
 
 Needs Go 1.27 (`brew install go`) and ffmpeg. `internal/mocks` fakes Navidrome, Sockseek, iTunes,
-Spotify's embed page and Bandcamp (seed data in `internal/mocks/seed.go`).
+Spotify's embed page, Bandcamp and YouTube (seed data in `internal/mocks/seed.go`).
 
 ```sh
 go run ./dev                                    # mocks + navilinks on :3001 (fxdrome), :3002 (grabsong)
@@ -175,7 +184,8 @@ docker compose -f dev/compose.yaml run --rm --build test   # everything, in Linu
 
 Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in the library),
 `222222222` (downloads), `333333333` (not found); Bandcamp `mockingbirds/album/fixtures` (one track of
-each kind) and `mockingbirds/track/new-single`. API key `dev`.
+each kind) and `mockingbirds/track/new-single`; YouTube `mockvideo01`, `mockvideo02`, playlist
+`PLmockplaylist` and album `OLAK5uy_mockalbum`. API key `dev`.
 
 ## Security and limitations
 
@@ -184,8 +194,11 @@ each kind) and `mockingbirds/track/new-single`. API key `dev`.
 - Link unfurlers are recognised by User-Agent, which anyone can fake: anyone who knows the grabsong
   host can start downloads and use up the hourly cap (which also blocks the API until it frees).
   Anyone with a share ID can trigger fxdrome encodes.
-- Albums only from Bandcamp; Apple album links work only with `?i=<trackId>`,
+- Albums only from Bandcamp and YouTube; Apple album links work only with `?i=<trackId>`,
   Spotify albums not at all.
+- YouTube playlists and albums can have at most 100 tracks. Videos with unusual titles can be
+  searched under the wrong artist or title. YouTube may refuse lookups from server addresses; single videos then fall back
+  to its oEmbed API (title and channel only), playlists fail.
 - Bandcamp artists with their own domain do not work, even through their `bandcamp.com` address when it
   redirects there: grabsong does not follow redirects to other hosts.
 - Album tracks can come from different Soulseek users, so their tags may differ and Navidrome may show
@@ -194,7 +207,8 @@ each kind) and `mockingbirds/track/new-single`. API key `dev`.
   words and length, so another edition can count as a match (or be missed and downloaded again).
 - Discord caches embeds: the embed shows the state when it was fetched; the link shows the live state.
 - Depends on unofficial or experimental interfaces: Navidrome's share page markup, Spotify's embed page
-  (`internal/spotgo`), the data in Bandcamp's pages (`internal/bandcamp`), Sockseek's daemon API.
+  (`internal/spotgo`), the data in Bandcamp's and YouTube's pages (`internal/bandcamp`,
+  `internal/youtube`), Sockseek's daemon API.
 - Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify; all testing
-  used the mocks. The exceptions: Bandcamp pages were read from the real site, and
+  used the mocks. The exceptions: Bandcamp and YouTube pages were read from the real sites, and
   downloads were run through a real Sockseek 4.0.0-beta.9 daemon in its mock-files mode (no Soulseek connection).

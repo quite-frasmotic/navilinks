@@ -8,12 +8,12 @@ import (
 
 // Link is a parsed song or album link.
 type Link struct {
-	Source string `json:"source"`       // apple, spotify or bandcamp
-	ID     string `json:"id"`           // Apple or Spotify track ID, or Bandcamp "artist/album/slug"
-	CC     string `json:"cc,omitempty"` // Apple storefront (country code)
-	Key    string `json:"key"`          // job key, e.g. apple-1798345540
-	Album  bool   `json:"album,omitempty"`
-	Origin string `json:"origin"` // the original link, rebuilt from validated parts
+	Source string `json:"source"`          // apple, spotify, bandcamp or youtube
+	ID     string `json:"id"`              // Apple, Spotify or YouTube ID, or Bandcamp "artist/album/slug"
+	CC     string `json:"cc,omitempty"`    // Apple storefront (country code)
+	Key    string `json:"key"`             // job key, e.g. apple-1798345540
+	Album  bool   `json:"album,omitempty"` // an album or playlist
+	Origin string `json:"origin"`          // the original link, rebuilt from validated parts
 }
 
 var (
@@ -22,6 +22,9 @@ var (
 	spotifyID    = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
 	bandcampHost = regexp.MustCompile(`(?i)^([a-z0-9][a-z0-9-]{0,62})\.bandcamp\.com$`)
 	bandcampSlug = regexp.MustCompile(`^[A-Za-z0-9_-]{1,200}$`)
+	youtubeVideo = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	youtubeAlbum = regexp.MustCompile(`^MPREb_[A-Za-z0-9_-]{11}$`)
+	youtubeList  = regexp.MustCompile(`^[A-Za-z0-9_-]{13,64}$`)
 	spotifyIntl  = regexp.MustCompile(`(?i)^intl-[a-z]{2}$`)
 )
 
@@ -43,16 +46,23 @@ func parseLink(input string) *Link {
 //	Apple:   /{cc}/song/{slug}/{id}, /{cc}/song/{id}, /{cc}/album/{slug}/{albumId}?i={trackId}
 //	Spotify: /track/{id}, /intl-xx/track/{id}
 //	Bandcamp: /{artist}.bandcamp.com/album/{slug}, /{artist}.bandcamp.com/track/{slug},
-//	          both also after "https://"
+//	YouTube: /watch?v={id}, /shorts/{id}, /live/{id}, /{id} (youtu.be), /playlist?list={id},
+//	         /browse/{id} (albums on YouTube Music)
+//
+// The path may also be a whole link, "/https://host/...".
 //
 // The path is still percent-encoded, as in the original link.
 func parsePath(escapedPath string, query url.Values) *Link {
 	parts := splitPath(escapedPath)
-	if len(parts) > 0 && (parts[0] == "https:" || parts[0] == "http:") {
+	wholeLink := len(parts) > 1 && (parts[0] == "https:" || parts[0] == "http:")
+	if wholeLink {
 		parts = parts[1:]
 	}
 	if len(parts) > 0 && bandcampHost.MatchString(parts[0]) {
 		return parseBandcamp(parts[0], strings.Join(parts[1:], "/"))
+	}
+	if wholeLink {
+		parts = parts[1:]
 	}
 	part := func(i int) string {
 		if i < len(parts) {
@@ -88,7 +98,36 @@ func parsePath(escapedPath string, query url.Values) *Link {
 		id := part(i + 1)
 		return &Link{Source: "spotify", ID: id, Key: "spotify-" + id, Origin: "https://open.spotify.com/track/" + id}
 	}
-	return nil
+	return parseYouTube(parts, query)
+}
+
+func parseYouTube(parts []string, query url.Values) *Link {
+	id := ""
+	switch {
+	case len(parts) == 1 && parts[0] == "playlist":
+		list := query.Get("list")
+		if !youtubeList.MatchString(list) {
+			return nil
+		}
+		return &Link{Source: "youtube", ID: list, Album: true, Key: "youtube-playlist." + list,
+			Origin: "https://www.youtube.com/playlist?list=" + list}
+	case len(parts) == 2 && parts[0] == "browse":
+		if !youtubeAlbum.MatchString(parts[1]) {
+			return nil
+		}
+		return &Link{Source: "youtube", ID: parts[1], Album: true, Key: "youtube-album." + parts[1],
+			Origin: "https://music.youtube.com/browse/" + parts[1]}
+	case len(parts) == 1 && parts[0] == "watch":
+		id = query.Get("v")
+	case len(parts) == 1:
+		id = parts[0]
+	case len(parts) == 2 && (parts[0] == "shorts" || parts[0] == "live"):
+		id = parts[1]
+	}
+	if !youtubeVideo.MatchString(id) {
+		return nil
+	}
+	return &Link{Source: "youtube", ID: id, Key: "youtube-" + id, Origin: "https://www.youtube.com/watch?v=" + id}
 }
 
 // parseBandcamp parses an artist's host and the path of an album or track on it.

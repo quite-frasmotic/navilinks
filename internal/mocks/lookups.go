@@ -199,3 +199,101 @@ func bandcampRecording(t BandcampTrack) map[string]any {
 	}
 	return rec
 }
+
+// YouTubeVideo is a video the mock YouTube knows. LabelInfo is the album name in the description
+// that YouTube generates for uploads on "Artist - Topic" channels.
+type YouTubeVideo struct {
+	Title, Channel string
+	DurationSec    int
+	LabelInfo      string
+}
+
+// YouTubePlaylist is a playlist page. Artist is set on albums, whose tracks are the videos' songs.
+type YouTubePlaylist struct {
+	Title, Artist string
+	VideoIDs      []string
+}
+
+// YouTube fakes YouTube's watch pages and YouTube Music's playlist and album pages.
+type YouTube struct {
+	Videos    map[string]YouTubeVideo
+	Playlists map[string]YouTubePlaylist
+}
+
+func (yt *YouTube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	video, isVideo := yt.Videos[r.URL.Query().Get("v")]
+	listID := r.URL.Query().Get("list")
+	browseID, isBrowse := strings.CutPrefix(r.URL.Path, "/browse/")
+	if isBrowse {
+		listID = browseID
+	}
+	playlist, isPlaylist := yt.Playlists[listID]
+	switch {
+	case r.URL.Path == "/watch" && isVideo:
+		description := ""
+		if video.LabelInfo != "" {
+			artist := strings.TrimSuffix(video.Channel, " - Topic")
+			description = fmt.Sprintf("Provided to YouTube by Mock Label\n\n%s · %s\n\n%s\n\nReleased on: 2024-01-01", video.Title, artist, video.LabelInfo)
+		}
+		youtubePage(w, "ytInitialPlayerResponse", map[string]any{"videoDetails": map[string]any{
+			"title": video.Title, "author": video.Channel, "lengthSeconds": fmt.Sprint(video.DurationSec), "shortDescription": description,
+		}})
+	case r.URL.Path == "/watch": // unavailable videos still answer 200
+		youtubePage(w, "ytInitialPlayerResponse", map[string]any{"playabilityStatus": map[string]any{"status": "ERROR"}})
+	case (r.URL.Path == "/playlist" || isBrowse) && isPlaylist:
+		yt.musicPage(w, playlist)
+	default:
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+	}
+}
+
+// musicPage answers like YouTube Music, with the JSON inside a JavaScript string.
+func (yt *YouTube) musicPage(w http.ResponseWriter, p YouTubePlaylist) {
+	rows := []any{}
+	for _, id := range p.VideoIDs {
+		rows = append(rows, musicRow(id, yt.Videos[id], p.Artist != ""))
+	}
+	header := map[string]any{"title": textRuns(p.Title), "subtitle": textRuns("Playlist • 2024")}
+	shelf := "musicPlaylistShelfRenderer"
+	if p.Artist != "" {
+		header["subtitle"], header["straplineTextOne"] = textRuns("Album • 2024"), textRuns(p.Artist)
+		shelf = "musicShelfRenderer"
+	}
+	data, _ := json.Marshal([]any{
+		map[string]any{"musicResponsiveHeaderRenderer": header},
+		map[string]any{shelf: map[string]any{"contents": rows}},
+	})
+	literal := strings.NewReplacer(`\`, `\\`, `"`, `\x22`, `'`, `\x27`).Replace(string(data))
+	fmt.Fprintf(w, `<script>initialData.push({path: '\/browse', params: JSON.parse('\x7b\x7d'), data: '%s'});</script>`, literal)
+}
+
+func textRuns(s string) map[string]any {
+	return map[string]any{"runs": []any{map[string]any{"text": s}}}
+}
+
+func musicRow(id string, v YouTubeVideo, inAlbum bool) map[string]any {
+	artist, isLabelAudio := strings.CutSuffix(v.Channel, " - Topic")
+	kind := "MUSIC_VIDEO_TYPE_UGC"
+	if isLabelAudio {
+		kind = "MUSIC_VIDEO_TYPE_ATV"
+	}
+	artists, last := textRuns(artist), textRuns(v.LabelInfo)
+	if inAlbum { // the album's artist is not repeated
+		artists, last = map[string]any{}, textRuns("5M plays")
+	}
+	column := func(kind string, text any) any {
+		return map[string]any{"musicResponsiveListItem" + kind + "ColumnRenderer": map[string]any{"text": text}}
+	}
+	return map[string]any{"musicResponsiveListItemRenderer": map[string]any{
+		"overlay":          map[string]any{"musicVideoType": kind},
+		"playlistItemData": map[string]any{"videoId": id},
+		"flexColumns":      []any{column("Flex", textRuns(v.Title)), column("Flex", artists), column("Flex", last)},
+		"fixedColumns":     []any{column("Fixed", textRuns(fmt.Sprintf("%d:%02d", v.DurationSec/60, v.DurationSec%60)))},
+	}}
+}
+
+func youtubePage(w http.ResponseWriter, name string, data any) {
+	encoded, _ := json.Marshal(data)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, "<!DOCTYPE html><html><script>var %s = %s;</script></html>", name, encoded)
+}

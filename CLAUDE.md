@@ -4,9 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 navilinks: link handlers for a self-hosted Navidrome, aimed at Discord. One Go binary runs two
 modules on two ports: **fxdrome** (3000, OpenGraph embeds for Navidrome share links) and
-**grabsong** (3001, Apple Music/Spotify song or Bandcamp track/album link → Sockseek download →
+**grabsong** (3001, Apple Music/Spotify/YouTube song or Bandcamp/YouTube album link → Sockseek download →
 Navidrome share, plus an HTTP API). `internal/spotgo` reads Spotify's embed page for song metadata
-(no album name), `internal/bandcamp` the ld+json in Bandcamp's pages. README.md
+(no album name), `internal/bandcamp` the ld+json in Bandcamp's pages,
+`internal/youtube` the JSON in YouTube's watch pages and YouTube Music's playlist pages. README.md
 covers deployment and every environment variable.
 
 ## Commands
@@ -42,7 +43,7 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
   - `web.Esc` is a custom replacer (`&quot;`, `&#39;`), not `html.EscapeString`. Tests depend on both.
 - **grabsong jobs** (`internal/grabsong/jobs.go`).
   - Pipeline: resolving → checking → downloading → verifying → scanning → sharing → done/failed.
-  - Bandcamp albums (`album.go`, `Link.Album`) are one job: tracks are
+  - Bandcamp albums and YouTube playlists (`album.go`, `Link.Album`) are one job: tracks are
     matched, downloaded (three at a time), checked and scanned individually, then shared together. A job with missing tracks is still
     `done`; `retry` restarts it. `Job.Tracks` is replaced on every change (`updateTrack`), never edited
     in place, because copies of the job share the slice.
@@ -78,7 +79,7 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
     a request. Many tests match exact log lines and error messages, so change the code and the
     assertion together.
 - **Mocks.** `internal/mocks` (fake Navidrome with real Subsonic token checks, Sockseek, iTunes,
-  Spotify's embed page, Bandcamp; seed data in `seed.go`) must not import any service package, so a
+  Spotify's embed page, Bandcamp, YouTube; seed data in `seed.go`) must not import any service package, so a
   shared bug can't hide in both.
 - **Images.** `.github/workflows/images.yml` runs the tests, then pushes
   `ghcr.io/quite-frasmotic/navilinks` for amd64/arm64 on every push to `master` (tagged `latest`

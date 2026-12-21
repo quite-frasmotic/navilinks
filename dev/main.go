@@ -5,7 +5,7 @@
 //
 //	fxdrome    http://localhost:3001
 //	grabsong   http://localhost:3002   (API key: dev)
-//	mocks      Navidrome :4533, Sockseek :5030, spotify :8000, iTunes :8001, Bandcamp :8002
+//	mocks      Navidrome :4533, Sockseek :5030, spotify :8000, iTunes :8001, Bandcamp :8002, YouTube :8003
 //
 // EMBED_MODE and GRABSONG_REDIRECT_TO_FXDROME are taken from the environment.
 // Data goes to dev/.data (git-ignored); downloads pass the quarantine into dev/.data/library.
@@ -97,6 +97,8 @@ func main() {
 		"SPOTIFY_URL":                  "http://127.0.0.1:8000",
 		"APPLE_LOOKUP_URL":             "http://127.0.0.1:8001/lookup",
 		"BANDCAMP_URL":                 "http://127.0.0.1:8002/{artist}",
+		"YOUTUBE_URL":                  "http://127.0.0.1:8003",
+		"YOUTUBE_MUSIC_URL":            "http://127.0.0.1:8003",
 		"SOCKSEEK_POLL_MS":             "500",
 		"SCAN_POLL_MS":                 "1000",
 		"START_ON_HUMAN_VISIT":         "true",
@@ -128,6 +130,7 @@ func startMocks(host, outputDir, writeDir string) {
 		{"spotify", 8000, mocks.NewSpotify(mocks.SeedSpotify)},
 		{"itunes", 8001, mocks.NewITunes(mocks.SeedApple)},
 		{"bandcamp", 8002, mocks.NewBandcamp(mocks.SeedBandcamp)},
+		{"youtube", 8003, mocks.SeedYouTube},
 	} {
 		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, m.port))
 		if err != nil {
@@ -139,7 +142,7 @@ func startMocks(host, outputDir, writeDir string) {
 			handler.ServeHTTP(w, r)
 		}))
 	}
-	log.Printf("[mock] navidrome :4533  sockseek :5030  spotify :8000  itunes :8001  bandcamp :8002  (on %s)", host)
+	log.Printf("[mock] navidrome :4533  sockseek :5030  spotify :8000  itunes :8001  bandcamp :8002  youtube :8003  (on %s)", host)
 }
 
 func firstNonEmpty(values ...string) string {

@@ -51,6 +51,8 @@ services:
       SPOTIFY_URL: http://mocks:8000
       APPLE_LOOKUP_URL: http://mocks:8001/lookup
       BANDCAMP_URL: http://mocks:8002/{artist}
+      YOUTUBE_URL: http://mocks:8003
+      YOUTUBE_MUSIC_URL: http://mocks:8003
       SOCKSEEK_POLL_MS: 500
       SCAN_POLL_MS: 1000
       START_ON_HUMAN_VISIT: "true"

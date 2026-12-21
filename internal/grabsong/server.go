@@ -27,7 +27,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		web.Text(w, http.StatusMethodNotAllowed, "Method not allowed")
 	case p == "/":
-		web.Text(w, http.StatusOK, "grabsong\nReplace the host of an Apple Music song link with this host.\nExample: "+web.SelfBase(r, s.cfg.SelfURL)+"/us/song/artist-title/123456789\nFor Bandcamp, put this host in front of the link: "+web.SelfBase(r, s.cfg.SelfURL)+"/artist.bandcamp.com/album/title")
+		web.Text(w, http.StatusOK, "grabsong\nReplace the host of an Apple Music, Spotify or YouTube link with this host.\nExample: "+web.SelfBase(r, s.cfg.SelfURL)+"/us/song/artist-title/123456789\nFor Bandcamp, put this host in front of the link: "+web.SelfBase(r, s.cfg.SelfURL)+"/artist.bandcamp.com/album/title")
 	default:
 		link := parsePath(p, r.URL.Query())
 		if link == nil {
@@ -177,7 +177,7 @@ func (s *Server) handleGrab(w http.ResponseWriter, r *http.Request) {
 
 	link := parseLink(firstNonEmpty(query.Get("url"), input["url"]))
 	if link == nil {
-		web.JSON(w, http.StatusBadRequest, apiError("❌ Unsupported link. Send an Apple Music song link, a Spotify track link, or a Bandcamp track or album link."))
+		web.JSON(w, http.StatusBadRequest, apiError("❌ Unsupported link. Send an Apple Music song, a Spotify track, a YouTube video or playlist, or a Bandcamp track or album."))
 		return
 	}
 	job := s.ensureJob(*link, retry)
