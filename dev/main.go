@@ -27,6 +27,9 @@ import (
 	"github.com/quite-frasmotic/navilinks/internal/mocks"
 )
 
+// sockseekKey is the API key the mock Sockseek asks for (also in dev/compose.yaml).
+const sockseekKey = "dev-sockseek"
+
 func main() {
 	mocksOnly := flag.Bool("mocks-only", false, "run only the mock upstreams")
 	host := flag.String("host", "127.0.0.1", "address the mocks listen on")
@@ -87,6 +90,7 @@ func main() {
 		"GRABSONG_DATA_DIR":            filepath.Join(dataDir, "grabsong"),
 		"GRABSONG_REDIRECT_TO_FXDROME": os.Getenv("GRABSONG_REDIRECT_TO_FXDROME"),
 		"SOCKSEEK_URL":                 "http://127.0.0.1:5030",
+		"SOCKSEEK_API_KEY":             sockseekKey,
 		"SOCKSEEK_OUTPUT_DIR":          *outputDir,
 		"GRABSONG_QUARANTINE_DIR":      quarantine,
 		"GRABSONG_LIBRARY_DIR":         library,
@@ -110,6 +114,7 @@ func startMocks(host, outputDir, writeDir string) {
 	nd := mocks.NewNavidrome("dev", "dev", 2)
 	mocks.Seed(nd)
 	sk := mocks.NewSockseek()
+	sk.APIKey = sockseekKey
 	mocks.Connect(sk, nd, outputDir, writeDir)
 
 	for _, m := range []struct {

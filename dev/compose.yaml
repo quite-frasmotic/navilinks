@@ -44,6 +44,7 @@ services:
       GRABSONG_PUBLIC_URL: http://localhost:3002
       GRABSONG_API_KEY: dev
       SOCKSEEK_URL: http://mocks:5030
+      SOCKSEEK_API_KEY: dev-sockseek
       SOCKSEEK_OUTPUT_DIR: /quarantine
       GRABSONG_QUARANTINE_DIR: /data/quarantine
       GRABSONG_LIBRARY_DIR: /data/library

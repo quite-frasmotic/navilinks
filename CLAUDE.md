@@ -46,6 +46,10 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
   - `setState` schedules a debounced (500 ms) save of `jobs.json`.
   - JSON field names and millisecond timestamps match the former Node version's `jobs.json`
     (`testdata/jobs-node.json`). Don't rename the JSON tags.
+- **Sockseek** (`internal/grabsong/sockseek.go`). Targets the 4.0 beta API (beta.4 and later, checked
+  with beta.9): `POST /api/jobs` with `job.kind` as the first field, `X-API-Key`, errors as
+  `{"error","code"}`. To test against a real daemon without Soulseek, run its release binary with
+  `daemon --mock-files-dir <folder>`; keep `internal/mocks/sockseek.go` in line with what it returns.
 - **Quarantine** (`internal/grabsong/quarantine.go`).
   - The path Sockseek reports, under `SOCKSEEK_OUTPUT_DIR`, is mapped onto `GRABSONG_QUARANTINE_DIR`
     and confined there; symlinks are rejected.
@@ -87,6 +91,7 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
 - The container runs as `PUID:PGID` with no entrypoint script; fix permission problems through host
   ownership, not an entrypoint.
 - The repo is public: use `example.com` hostnames in docs and examples, never real ones.
-- Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify, only the mocks.
+- Nothing has been tested against real Discord, Navidrome, Apple or Spotify, only the mocks. Sockseek
+  was tested only in its mock-files mode, without Soulseek.
   Say so when reporting results, and give `curl -A Discordbot https://<host>/...` checks the
   maintainer can run on the server.

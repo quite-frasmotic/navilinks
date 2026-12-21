@@ -55,47 +55,56 @@ type probe struct {
 	} `json:"format"`
 }
 
-// verifyAndMove checks the downloaded file in quarantine and moves it into the library.
+// needsCheck reports whether there is a file in quarantine to check.
+func (s *Server) needsCheck(key string, file downloaded) bool {
+	if s.cfg.QuarantineDir != "" && file.path == "" {
+		log.Printf("[%s] Sockseek reported no file; nothing to verify", key)
+	}
+	return s.cfg.QuarantineDir != "" && file.path != ""
+}
+
+// verifyAndMove checks the downloaded file in quarantine, moves it into the library and
+// returns its new path.
 // File and folder names come from Soulseek peers, so every path is kept inside its root,
 // and nothing is followed through a symlink.
-func (s *Server) verifyAndMove(ctx context.Context, job *Job) error {
+func (s *Server) verifyAndMove(ctx context.Context, g grab, download downloaded) (libraryPath string, err error) {
 	cfg := s.cfg
 	q, err := filepath.EvalSymlinks(cfg.QuarantineDir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	lib, err := filepath.EvalSymlinks(cfg.LibraryDir)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// Sockseek reports its own path; map it onto ours.
-	rel, ok := relativeTo(cfg.SockseekOutputDir, job.DownloadPath)
+	rel, ok := relativeTo(cfg.SockseekOutputDir, download.path)
 	if !ok {
-		return userErr("Download rejected: file is outside the quarantine folder", job.DownloadPath)
+		return "", userErr("Download rejected: file is outside the quarantine folder", download.path)
 	}
 	file := filepath.Join(q, filepath.FromSlash(rel))
 	if !inside(q, file) {
-		return userErr("Download rejected: file is outside the quarantine folder", job.DownloadPath)
+		return "", userErr("Download rejected: file is outside the quarantine folder", download.path)
 	}
 
 	st, err := os.Lstat(file)
 	if err != nil {
-		if job.SockseekSkipped {
-			log.Printf("[%s] Sockseek skipped the download and %s is not in quarantine; nothing to verify", job.Key, file)
-			return nil
+		if download.skipped {
+			log.Printf("[%s] Sockseek skipped the download and %s is not in quarantine; nothing to verify", g.key, file)
+			return "", nil
 		}
-		return userErr("Downloaded file not found in quarantine", err)
+		return "", userErr("Downloaded file not found in quarantine", err)
 	}
 	if st.Mode()&os.ModeSymlink != 0 {
 		os.Remove(file) // removes the link, not its target
-		return userErr("Download rejected: not a regular file", file)
+		return "", userErr("Download rejected: not a regular file", file)
 	}
 	if !st.Mode().IsRegular() {
-		return userErr("Download rejected: not a regular file", file)
+		return "", userErr("Download rejected: not a regular file", file)
 	}
 	if real, err := filepath.EvalSymlinks(file); err != nil || !inside(q, real) {
-		return userErr("Download rejected: file is outside the quarantine folder", file)
+		return "", userErr("Download rejected: file is outside the quarantine folder", file)
 	}
 
 	reject := func(reason string, detail any) error {
@@ -110,15 +119,15 @@ func (s *Server) verifyAndMove(ctx context.Context, job *Job) error {
 		if shown == "" {
 			shown = "(none)"
 		}
-		return reject(fmt.Sprintf(".%s is not an allowed file type", shown), file)
+		return "", reject(fmt.Sprintf(".%s is not an allowed file type", shown), file)
 	}
 	if st.Size() > cfg.MaxFileBytes {
-		return reject(fmt.Sprintf("file is larger than %d MB", cfg.MaxFileBytes/1048576), file)
+		return "", reject(fmt.Sprintf("file is larger than %d MB", cfg.MaxFileBytes/1048576), file)
 	}
 
 	info, err := s.ffprobe(ctx, file, demuxers[ext])
 	if err != nil {
-		return reject(fmt.Sprintf("not a valid .%s file", ext), fmt.Sprintf("%s: %v", file, err))
+		return "", reject(fmt.Sprintf("not a valid .%s file", ext), fmt.Sprintf("%s: %v", file, err))
 	}
 	var audio []int
 	var other []string
@@ -132,10 +141,10 @@ func (s *Server) verifyAndMove(ctx context.Context, job *Job) error {
 		}
 	}
 	if len(audio) != 1 {
-		return reject(fmt.Sprintf("expected one audio stream, found %d", len(audio)), file)
+		return "", reject(fmt.Sprintf("expected one audio stream, found %d", len(audio)), file)
 	}
 	if len(other) > 0 {
-		return reject(fmt.Sprintf("unexpected %s stream", strings.Join(other, ", ")), file)
+		return "", reject(fmt.Sprintf("unexpected %s stream", strings.Join(other, ", ")), file)
 	}
 
 	stream := info.Streams[audio[0]]
@@ -145,37 +154,36 @@ func (s *Server) verifyAndMove(ctx context.Context, job *Job) error {
 	}
 	duration, err := strconv.ParseFloat(durationText, 64)
 	if err != nil || duration <= 0 {
-		return reject("could not read the duration", file)
+		return "", reject("could not read the duration", file)
 	}
-	expected := job.Meta.DurationSec
+	expected := g.meta.DurationSec
 	if expected > 0 && math.Abs(duration-float64(expected)) > float64(cfg.DurationTolerance) {
-		return reject(fmt.Sprintf("length %s does not match %s", fmtDuration(duration), fmtDuration(float64(expected))), file)
+		return "", reject(fmt.Sprintf("length %s does not match %s", fmtDuration(duration), fmtDuration(float64(expected))), file)
 	}
 
 	dest := filepath.Join(lib, filepath.FromSlash(rel))
 	if !inside(lib, dest) {
-		return reject("unsafe file name", dest)
+		return "", reject("unsafe file name", dest)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return userErr("Could not move the file into the library", err)
+		return "", userErr("Could not move the file into the library", err)
 	}
 	if real, err := filepath.EvalSymlinks(filepath.Dir(dest)); err != nil || !inside(lib, real) {
-		return reject("unsafe folder name", dest)
+		return "", reject("unsafe folder name", dest)
 	}
 
 	if _, err := os.Lstat(dest); err == nil {
-		log.Printf("[%s] %s already exists; keeping it", job.Key, dest)
+		log.Printf("[%s] %s already exists; keeping it", g.key, dest)
 		os.Remove(file)
 	} else {
 		if err := linkOrCopy(file, dest); err != nil {
-			return userErr("Could not move the file into the library", fmt.Sprintf("%s: %v", dest, err))
+			return "", userErr("Could not move the file into the library", fmt.Sprintf("%s: %v", dest, err))
 		}
 		os.Remove(file)
-		log.Printf("[%s] verified (%s, %s, %d s) -> %s", job.Key, info.Format.FormatName, stream.CodecName, int(math.Round(duration)), dest)
+		log.Printf("[%s] verified (%s, %s, %d s) -> %s", g.key, info.Format.FormatName, stream.CodecName, int(math.Round(duration)), dest)
 	}
 	pruneEmpty(filepath.Dir(file), q)
-	s.jobs.update(job, func(j *Job) { j.LibraryPath = dest })
-	return nil
+	return dest, nil
 }
 
 // relativeTo returns p relative to dir (both slash-separated), and false if p is not inside dir.

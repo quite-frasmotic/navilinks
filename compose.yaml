@@ -30,8 +30,9 @@ services:
       # ---- grabsong (port 3001)
       GRABSONG_PUBLIC_URL: https://${GRABSONG_HOSTNAME?}
       GRABSONG_API_KEY: ${GRABSONG_API_KEY?}   # long random string, used by the Apple Shortcut
-      # Sockseek daemon (must be reachable on a shared Docker network; the API has no authentication)
+      # Sockseek daemon, 4.0.0-beta.4 or later (must be reachable on a shared Docker network)
       SOCKSEEK_URL: http://sockseek:5030
+      SOCKSEEK_API_KEY: "${SOCKSEEK_API_KEY:-}"   # empty only if the daemon runs with --no-auth
       # Quarantine: Sockseek writes into a folder Navidrome does NOT scan; grabsong checks each file
       # (type, ffprobe, length) and moves it into the library. See README.md.
       # Path INSIDE the Sockseek container; mount ${DOCKER_DATA_DIR}/navilinks/quarantine there.

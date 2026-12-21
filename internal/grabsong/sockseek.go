@@ -21,119 +21,138 @@ var failureText = map[string]string{
 	"InvalidSearchString":  "Invalid search",
 	"ExtractionFailed":     "Could not extract the song",
 	"Cancelled":            "Download was cancelled",
+	"Interrupted":          "Sockseek stopped during the download",
 }
 
-type songDownload struct {
-	SongQuery struct {
-		Artist string  `json:"artist"`
-		Title  string  `json:"title"`
-		Album  *string `json:"album"`  // null when unknown
-		Length *int    `json:"length"` // seconds; null when unknown
-	} `json:"songQuery"`
-	DownloadBehavior struct {
-		Default string `json:"default"`
-	} `json:"downloadBehavior"`
-	Options *downloadOptions `json:"options,omitempty"`
+// jobRequest is the body of POST /api/jobs (Sockseek 4.0.0-beta.4 and later).
+type jobRequest struct {
+	Job     songJob         `json:"job"`
+	Options *requestOptions `json:"options,omitempty"`
 }
 
-type downloadOptions struct {
+type songJob struct {
+	Kind      string    `json:"kind"` // must stay the first field: Sockseek picks the job type from it
+	SongQuery songQuery `json:"songQuery"`
+}
+
+type songQuery struct {
+	Artist string `json:"artist"`
+	Title  string `json:"title"`
+	Album  string `json:"album,omitempty"`
+	Length int    `json:"length,omitempty"` // seconds
+}
+
+type requestOptions struct {
 	OutputParentDir string   `json:"outputParentDir,omitempty"`
 	ProfileNames    []string `json:"profileNames,omitempty"`
 }
 
-type jobStatus struct {
+// jobDetail is the answer of GET /api/jobs/{id}.
+type jobDetail struct {
 	Summary struct {
-		LifecycleState  string `json:"lifecycleState"`
-		TerminalOutcome string `json:"terminalOutcome"`
-		ActivityPhase   string `json:"activityPhase"`
-		FailureReason   string `json:"failureReason"`
-		FailureMessage  string `json:"failureMessage"`
-		FailureDetail   string `json:"failureDetail"`
-		SkipReason      string `json:"skipReason"`
+		Lifecycle jobLifecycle `json:"lifecycle"`
 	} `json:"summary"`
-	Payload *struct {
-		DownloadPath string `json:"downloadPath"`
+	Payload struct {
+		File struct {
+			DownloadPath string `json:"downloadPath"`
+		} `json:"file"`
 	} `json:"payload"`
 }
 
-// download submits the song to the Sockseek daemon and polls until the job ends.
-func (s *Server) download(ctx context.Context, job *Job) error {
-	var req songDownload
-	req.SongQuery.Artist = job.Meta.Artist
-	req.SongQuery.Title = job.Meta.Title
-	if job.Meta.Album != "" {
-		req.SongQuery.Album = &job.Meta.Album
-	}
-	if job.Meta.DurationSec > 0 {
-		req.SongQuery.Length = &job.Meta.DurationSec
-	}
-	req.DownloadBehavior.Default = "Automatic"
-	if s.cfg.SockseekOutputDir != "" || s.cfg.SockseekProfile != "" {
-		req.Options = &downloadOptions{OutputParentDir: s.cfg.SockseekOutputDir}
-		if s.cfg.SockseekProfile != "" {
-			req.Options.ProfileNames = []string{s.cfg.SockseekProfile}
-		}
-	}
+type jobLifecycle struct {
+	LifecycleState  string `json:"lifecycleState"`
+	TerminalOutcome string `json:"terminalOutcome"`
+	ActivityPhase   string `json:"activityPhase"`
+	FailureReason   string `json:"failureReason"`
+	FailureMessage  string `json:"failureMessage"`
+	SkipReason      string `json:"skipReason"`
+}
 
+// grab is one song to download.
+type grab struct {
+	key  string // for logs
+	meta *Meta
+}
+
+// downloaded is what Sockseek reports about a finished download.
+type downloaded struct {
+	path    string // as Sockseek sees it; may be empty
+	skipped bool
+}
+
+// download submits the song to the Sockseek daemon and polls until the job ends. It calls
+// progress with the Sockseek job ID and what that job is doing.
+func (s *Server) download(ctx context.Context, g grab, progress func(sockseekJobID, detail string)) (downloaded, error) {
 	var submitted struct {
 		JobID string `json:"jobId"`
 	}
-	if err := s.sockseek(ctx, "POST", "/api/jobs/downloads/song", req, &submitted); err != nil {
-		return userErr("Could not submit to the Sockseek daemon", err)
+	if err := s.sockseek(ctx, "POST", "/api/jobs", s.songRequest(g), &submitted); err != nil {
+		return downloaded{}, userErr("Could not submit to the Sockseek daemon", err)
 	}
-	s.jobs.update(job, func(j *Job) { j.SockseekJobID = submitted.JobID })
+	progress(submitted.JobID, "")
 
 	deadline := time.Now().Add(s.cfg.DownloadTimeout)
 	failures := 0
 	for {
 		time.Sleep(s.cfg.SockseekPoll)
-		var st jobStatus
-		if err := s.sockseek(ctx, "GET", "/api/jobs/"+submitted.JobID, nil, &st); err != nil {
+		var detail jobDetail
+		if err := s.sockseek(ctx, "GET", "/api/jobs/"+submitted.JobID, nil, &detail); err != nil {
 			if failures++; failures >= 5 {
-				return userErr("Lost contact with the Sockseek daemon", err)
+				return downloaded{}, userErr("Lost contact with the Sockseek daemon", err)
 			}
 			continue
 		}
 		failures = 0
 
-		sum := st.Summary
-		s.jobs.update(job, func(j *Job) {
-			j.Detail = ""
-			if sum.ActivityPhase != "" && sum.ActivityPhase != "None" {
-				j.Detail = sum.ActivityPhase
-			}
-		})
-		if sum.LifecycleState == "Terminal" {
-			switch sum.TerminalOutcome {
-			case "Succeeded", "PartialSuccess", "Skipped":
-				s.jobs.update(job, func(j *Job) {
-					if st.Payload != nil {
-						j.DownloadPath = st.Payload.DownloadPath
-					}
-					j.SockseekSkipped = sum.TerminalOutcome == "Skipped"
-				})
-				if sum.TerminalOutcome == "Skipped" {
-					log.Printf("[%s] sockseek skipped: %s", job.Key, sum.SkipReason)
-				}
-				return nil
-			}
-			msg := failureText[sum.FailureReason]
-			if msg == "" {
-				msg = sum.FailureMessage
-			}
-			if msg == "" {
-				msg = "Download " + sum.TerminalOutcome
-			}
-			return userErr(msg, sum.FailureDetail)
+		lifecycle := detail.Summary.Lifecycle
+		phase := lifecycle.ActivityPhase
+		if phase == "None" {
+			phase = ""
+		}
+		progress(submitted.JobID, phase)
+		if lifecycle.LifecycleState == "Terminal" {
+			return finishedDownload(g.key, detail)
 		}
 		if time.Now().After(deadline) {
 			go s.sockseek(context.Background(), "POST", "/api/jobs/"+submitted.JobID+"/cancel", nil, nil)
-			return userErr(fmt.Sprintf("Download did not finish within %d s", int(math.Round(s.cfg.DownloadTimeout.Seconds()))))
+			return downloaded{}, userErr(fmt.Sprintf("Download did not finish within %d s", int(math.Round(s.cfg.DownloadTimeout.Seconds()))))
 		}
 	}
 }
 
-// sockseek makes one JSON request to the daemon. Its API has no authentication.
+func (s *Server) songRequest(g grab) jobRequest {
+	req := jobRequest{Job: songJob{Kind: "Song", SongQuery: songQuery{
+		Artist: g.meta.Artist, Title: g.meta.Title, Album: g.meta.Album, Length: g.meta.DurationSec,
+	}}}
+	if s.cfg.SockseekOutputDir != "" || s.cfg.SockseekProfile != "" {
+		req.Options = &requestOptions{OutputParentDir: s.cfg.SockseekOutputDir}
+		if s.cfg.SockseekProfile != "" {
+			req.Options.ProfileNames = []string{s.cfg.SockseekProfile}
+		}
+	}
+	return req
+}
+
+// finishedDownload turns a finished Sockseek job into its file, or the reason there is none.
+func finishedDownload(key string, detail jobDetail) (downloaded, error) {
+	lifecycle := detail.Summary.Lifecycle
+	file := downloaded{path: detail.Payload.File.DownloadPath}
+	switch lifecycle.TerminalOutcome {
+	case "Succeeded", "PartialSuccess":
+		return file, nil
+	case "Skipped":
+		log.Printf("[%s] sockseek skipped: %s", key, lifecycle.SkipReason)
+		if lifecycle.SkipReason != "AlreadyExists" {
+			return downloaded{}, userErr("Sockseek skipped the download", lifecycle.SkipReason)
+		}
+		file.skipped = true
+		return file, nil
+	}
+	msg := firstNonEmpty(failureText[lifecycle.FailureReason], lifecycle.FailureMessage, "Download "+lifecycle.TerminalOutcome)
+	return downloaded{}, userErr(msg, lifecycle.FailureMessage)
+}
+
+// sockseek makes one JSON request to the daemon.
 func (s *Server) sockseek(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -152,6 +171,9 @@ func (s *Server) sockseek(ctx context.Context, method, path string, body, out an
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if s.cfg.SockseekAPIKey != "" { // not needed when the daemon runs with --no-auth
+		req.Header.Set("X-API-Key", s.cfg.SockseekAPIKey)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -161,13 +183,13 @@ func (s *Server) sockseek(ctx context.Context, method, path string, body, out an
 
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		var e struct {
-			Message string `json:"message"`
+			Error string `json:"error"`
 		}
 		json.Unmarshal(text, &e)
-		if e.Message == "" {
-			e.Message = prefix(string(text), 200)
+		if res.StatusCode == http.StatusUnauthorized {
+			e.Error += " Check SOCKSEEK_API_KEY."
 		}
-		return fmt.Errorf("HTTP %d %s", res.StatusCode, e.Message)
+		return fmt.Errorf("HTTP %d %s", res.StatusCode, firstNonEmpty(e.Error, prefix(string(text), 200)))
 	}
 	if out == nil {
 		return nil

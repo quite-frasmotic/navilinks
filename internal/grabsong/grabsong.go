@@ -34,6 +34,7 @@ type Config struct {
 	SiteName           string
 
 	SockseekURL       string
+	SockseekAPIKey    string // empty when the daemon runs with --no-auth
 	SockseekOutputDir string // path inside the Sockseek container; empty = its default
 	SockseekProfile   string
 
@@ -101,6 +102,7 @@ func (s *Server) Configure(getenv func(string) string) []string {
 		NavidromePassword:  getenv("NAVIDROME_PASSWORD"),
 		SiteName:           or("SITE_NAME", "Navidrome"),
 		SockseekURL:        env.URL(or("SOCKSEEK_URL", "http://sockseek:5030")),
+		SockseekAPIKey:     getenv("SOCKSEEK_API_KEY"),
 		SockseekOutputDir:  getenv("SOCKSEEK_OUTPUT_DIR"),
 		SockseekProfile:    getenv("SOCKSEEK_PROFILE"),
 		APIKey:             getenv("GRABSONG_API_KEY"),

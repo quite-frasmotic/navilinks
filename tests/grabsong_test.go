@@ -68,6 +68,7 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 	g.nd.AddSong(mocks.Song{ID: "song-2", Title: "Déjà Vu", Artist: "Beyoncé & Jay-Z", Album: "B’Day", Duration: 240})
 
 	g.sk = mocks.NewSockseek()
+	g.sk.APIKey = "sockseek-key"
 	g.sk.Plan = o.plan
 	if g.sk.Plan == nil {
 		g.sk.Plan = func(mocks.DownloadRequest) mocks.Plan { return mocks.Plan{Outcome: "Succeeded", Polls: 3} }
@@ -106,6 +107,7 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 		"NAVIDROME_USER":        "dev",
 		"NAVIDROME_PASSWORD":    "dev",
 		"SOCKSEEK_URL":          serve(t, g.sk),
+		"SOCKSEEK_API_KEY":      "sockseek-key",
 		"SPOTIFY_URL":           serve(t, g.spotify),
 		"APPLE_LOOKUP_URL":      serve(t, g.itunes) + "/lookup",
 		"GRABSONG_PUBLIC_URL":   gsPublic,
@@ -282,8 +284,8 @@ func TestGrabsongLinkVisits(t *testing.T) {
 		var sent any
 		json.Unmarshal(g.sk.Submitted()[0], &sent)
 		var want any
-		json.Unmarshal([]byte(`{"songQuery":{"artist":"Stub Collective","title":"Fresh Download","album":"New Stuff","length":201},
-			"downloadBehavior":{"default":"Automatic"},"options":{"outputParentDir":"/music/grabbed","profileNames":["lossless"]}}`), &want)
+		json.Unmarshal([]byte(`{"job":{"kind":"Song","songQuery":{"artist":"Stub Collective","title":"Fresh Download","album":"New Stuff","length":201}},
+			"options":{"outputParentDir":"/music/grabbed","profileNames":["lossless"]}}`), &want)
 		equal(t, fmt.Sprint(sent), fmt.Sprint(want), "Sockseek request")
 		equal(t, g.nd.Scans() >= 1, true, "startScan called")
 
@@ -372,6 +374,8 @@ func TestGrabsongFailures(t *testing.T) {
 		{"Sockseek finds nothing", gsOptions{plan: plan(mocks.Plan{Outcome: "Failed", FailureReason: "NoSearchResults"})}, "300", "No results on Soulseek"},
 		{"unknown failure reason uses failureMessage", gsOptions{plan: plan(mocks.Plan{Outcome: "Failed", FailureReason: "Weird", FailureMessage: "Something odd"})}, "200", "Something odd"},
 		{"Sockseek rejects the submission", gsOptions{plan: plan(mocks.Plan{SubmitStatus: 500})}, "200", "Could not submit to the Sockseek daemon"},
+		{"Sockseek was stopped", gsOptions{plan: plan(mocks.Plan{Outcome: "Failed", FailureReason: "Interrupted"})}, "200", "Sockseek stopped during the download"},
+		{"Sockseek skips a song it did not find before", gsOptions{plan: plan(mocks.Plan{Outcome: "Skipped", SkipReason: "NotFoundLastTime"})}, "200", "Sockseek skipped the download"},
 		{"song missing from the storefront", gsOptions{}, "400", "Song not found in the US Apple Music storefront"},
 		{"Navidrome credentials are wrong", gsOptions{env: map[string]string{"NAVIDROME_PASSWORD": "wrong"}}, "100", "Navidrome rejected the request"},
 		{"Navidrome is unreachable", gsOptions{env: map[string]string{"NAVIDROME_URL": "http://127.0.0.1:9"}}, "100", "Could not reach Navidrome"},
@@ -387,6 +391,13 @@ func TestGrabsongFailures(t *testing.T) {
 			matches(t, j["message"].(string), "^❌")
 		})
 	}
+	t.Run("a wrong Sockseek API key is named in the log", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{env: map[string]string{"SOCKSEEK_API_KEY": "wrong"}})
+		g.grab(map[string]any{"url": apple("200")})
+		equal(t, g.waitState("apple-200", "failed")["error"], any("Could not submit to the Sockseek daemon"))
+		g.svc.WaitLog(t, `HTTP 401 Authentication is required\. Check SOCKSEEK_API_KEY`)
+	})
 	t.Run("cancels the Sockseek job on timeout", func(t *testing.T) {
 		t.Parallel()
 		g := newGrabsong(t, gsOptions{plan: plan(mocks.Plan{Hang: true}), env: map[string]string{"DOWNLOAD_TIMEOUT_S": "1"}})

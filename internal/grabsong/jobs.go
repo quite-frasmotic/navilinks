@@ -231,73 +231,91 @@ func (s *Server) ensureJob(link Link, retry bool) Job {
 	return snapshot
 }
 
-// run is a job's pipeline.
+// run runs a job's pipeline and records its failure.
 func (s *Server) run(job *Job) {
-	ctx := context.Background()
+	if err := s.runSong(context.Background(), job); err != nil {
+		msg := failureMessage(job.Key, err)
+		s.jobs.update(job, func(j *Job) { j.Error = msg })
+		s.jobs.setState(job, stateFailed)
+	}
+}
+
+// runSong is the pipeline itself.
+func (s *Server) runSong(ctx context.Context, job *Job) error {
 	st := s.jobs
-	err := func() error {
-		st.setState(job, stateResolving)
-		meta, err := s.resolveMeta(ctx, job.Link)
-		if err != nil {
-			return err
-		}
-		st.update(job, func(j *Job) { j.Meta = meta })
+	st.setState(job, stateResolving)
+	meta, err := s.resolveMeta(ctx, job.Link)
+	if err != nil {
+		return err
+	}
+	st.update(job, func(j *Job) { j.Meta = meta })
 
-		st.setState(job, stateChecking)
-		song, err := s.findInLibrary(ctx, meta)
-		if err != nil {
+	st.setState(job, stateChecking)
+	song, err := s.findInLibrary(ctx, meta)
+	if err != nil {
+		return err
+	}
+	if song == nil {
+		if song, err = s.fetchSong(ctx, job); err != nil {
 			return err
 		}
-		if song == nil {
-			st.setState(job, stateDownloading)
-			if err := s.download(ctx, job); err != nil {
-				return err
-			}
-			if s.cfg.QuarantineDir != "" {
-				if job.DownloadPath != "" {
-					st.setState(job, stateVerifying)
-					if err := s.verifyAndMove(ctx, job); err != nil {
-						return err
-					}
-				} else {
-					log.Printf("[%s] Sockseek reported no file; nothing to verify", job.Key)
-				}
-			}
-			st.setState(job, stateScanning)
-			if song, err = s.waitForLibrary(ctx, job.Key, meta); err != nil {
-				return err
-			}
-		}
+	}
+	return s.share(ctx, job, song)
+}
 
-		st.setState(job, stateSharing)
-		shareID, shareURL, err := s.createShare(ctx, song)
+// fetchSong downloads and checks the song, and waits until Navidrome has it.
+func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
+	st := s.jobs
+	st.setState(job, stateDownloading)
+	g := grab{key: job.Key, meta: job.Meta}
+	file, err := s.download(ctx, g, func(sockseekJobID, detail string) {
+		st.update(job, func(j *Job) { j.SockseekJobID, j.Detail = sockseekJobID, detail })
+	})
+	if err != nil {
+		return nil, err
+	}
+	st.update(job, func(j *Job) { j.DownloadPath, j.SockseekSkipped = file.path, file.skipped })
+
+	if s.needsCheck(job.Key, file) {
+		st.setState(job, stateVerifying)
+		libraryPath, err := s.verifyAndMove(ctx, g, file)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		st.update(job, func(j *Job) {
-			j.SongID, j.ShareID, j.ShareURL, j.Error = song.ID, shareID, shareURL, ""
-		})
-		st.setState(job, stateDone)
-		return nil
-	}()
-	if err == nil {
-		return
+		st.update(job, func(j *Job) { j.LibraryPath = libraryPath })
 	}
 
+	st.setState(job, stateScanning)
+	return s.waitForLibrary(ctx, job.Key, job.Meta)
+}
+
+// share creates the job's share and finishes the job.
+func (s *Server) share(ctx context.Context, job *Job, song *Song) error {
+	s.jobs.setState(job, stateSharing)
+	shareID, shareURL, err := s.createShare(ctx, song)
+	if err != nil {
+		return err
+	}
+	s.jobs.update(job, func(j *Job) {
+		j.SongID, j.ShareID, j.ShareURL, j.Error = song.ID, shareID, shareURL, ""
+	})
+	s.jobs.setState(job, stateDone)
+	return nil
+}
+
+// failureMessage logs err and returns the message people may see.
+func failureMessage(key string, err error) string {
 	var ue *userError
-	msg := "Unexpected error"
-	if errors.As(err, &ue) {
-		msg = ue.msg
-		if ue.detail != "" {
-			log.Printf("[%s] %s (%s)", job.Key, ue.msg, ue.detail)
-		} else {
-			log.Printf("[%s] %s", job.Key, ue.msg)
-		}
-	} else {
-		log.Printf("[%s] %v", job.Key, err)
+	if !errors.As(err, &ue) {
+		log.Printf("[%s] %v", key, err)
+		return "Unexpected error"
 	}
-	st.update(job, func(j *Job) { j.Error = msg })
-	st.setState(job, stateFailed)
+	if ue.detail != "" {
+		log.Printf("[%s] %s (%s)", key, ue.msg, ue.detail)
+	} else {
+		log.Printf("[%s] %s", key, ue.msg)
+	}
+	return ue.msg
 }
 
 // waitFor polls the job until done(job) is true or the time is up, and returns the latest copy.

@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,28 +17,37 @@ type Plan struct {
 	Polls          int    // status polls before the job ends (default 1)
 	FailureReason  string
 	FailureMessage string
-	FailureDetail  string
+	SkipReason     string // default AlreadyExists
 	SubmitStatus   int    // non-zero: the submit call fails with this status
 	Hang           bool   // never finishes
 	DownloadPath   string // overrides the reported path
 	Ext            string // extension of the default path (default flac)
 }
 
-// DownloadRequest is the body of POST /api/jobs/downloads/song.
+// DownloadRequest is the body of POST /api/jobs, with the job's fields moved up.
 type DownloadRequest struct {
-	SongQuery struct {
-		Artist string  `json:"artist"`
-		Title  string  `json:"title"`
-		Album  *string `json:"album"`
-		Length *int    `json:"length"`
-	} `json:"songQuery"`
-	Options *struct {
-		OutputParentDir string `json:"outputParentDir"`
-	} `json:"options"`
+	SongQuery SongQuery
+	Options   *DownloadOptions
 }
 
-// Sockseek fakes the Sockseek daemon's job API.
+// SongQuery is what a song job looks for.
+type SongQuery struct {
+	Artist string  `json:"artist"`
+	Title  string  `json:"title"`
+	Album  *string `json:"album"`
+	Length *int    `json:"length"`
+}
+
+// DownloadOptions are the submission options navilinks uses.
+type DownloadOptions struct {
+	OutputParentDir string `json:"outputParentDir"`
+}
+
+// Sockseek fakes the Sockseek daemon's job API. The answers follow what a real 4.0.0-beta.9
+// daemon returned for the same requests, reduced to the fields around those navilinks reads.
 type Sockseek struct {
+	// APIKey is required in X-API-Key unless empty (like --no-auth).
+	APIKey string
 	// Plan decides each job (default: succeed after one poll).
 	Plan func(DownloadRequest) Plan
 	// OnDone runs once when a job succeeds, before the response: write the file, add the song.
@@ -86,10 +96,16 @@ var (
 func (s *Sockseek) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	switch {
-	case r.Method == "POST" && p == "/api/jobs/downloads/song":
+	case s.APIKey != "" && r.Header.Get("X-API-Key") != s.APIKey:
+		sockseekError(w, 401, "Authentication is required.", "authentication-required")
+
+	case r.Method == "POST" && p == "/api/jobs":
 		body, _ := io.ReadAll(r.Body)
-		var req DownloadRequest
-		json.Unmarshal(body, &req)
+		req, ok := parseSongRequest(body)
+		if !ok {
+			sockseekError(w, 400, "The request body is not valid at '$.job'.", "invalid-request")
+			return
+		}
 		plan := Plan{}
 		if s.Plan != nil {
 			plan = s.Plan(req)
@@ -98,14 +114,14 @@ func (s *Sockseek) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.submitted = append(s.submitted, body)
 		if plan.SubmitStatus != 0 {
 			s.mu.Unlock()
-			writeJSON(w, plan.SubmitStatus, map[string]string{"message": "mock submit failure"})
+			sockseekError(w, plan.SubmitStatus, "mock submit failure", "mock")
 			return
 		}
 		id := fmt.Sprintf("job-%d", s.next)
 		s.next++
 		s.jobs[id] = &mockJob{req: req, plan: plan}
 		s.mu.Unlock()
-		writeJSON(w, 202, map[string]string{"jobId": id, "lifecycleState": "Queued"})
+		writeJSON(w, 202, sockseekSummary(id, map[string]any{"lifecycleState": "Pending", "activityPhase": "None", "terminalOutcome": "None", "skipReason": "None"}))
 
 	case r.Method == "GET" && jobPath.MatchString(p):
 		s.status(w, jobPath.FindStringSubmatch(p)[1])
@@ -118,11 +134,46 @@ func (s *Sockseek) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.cancelled = append(s.cancelled, id)
 		s.mu.Unlock()
-		writeJSON(w, 200, map[string]bool{"ok": true})
+		w.WriteHeader(202)
 
 	default:
-		writeJSON(w, 404, map[string]string{"message": "not found"})
+		sockseekError(w, 404, "Not found.", "not-found")
 	}
+}
+
+// parseSongRequest accepts only song jobs whose "kind" comes first, as the real daemon does.
+func parseSongRequest(body []byte) (req DownloadRequest, ok bool) {
+	var raw struct {
+		Job     json.RawMessage  `json:"job"`
+		Options *DownloadOptions `json:"options"`
+	}
+	var job struct {
+		SongQuery SongQuery `json:"songQuery"`
+	}
+	if json.Unmarshal(body, &raw) != nil || !bytes.HasPrefix(raw.Job, []byte(`{"kind":"Song"`)) || json.Unmarshal(raw.Job, &job) != nil {
+		return req, false
+	}
+	return DownloadRequest{SongQuery: job.SongQuery, Options: raw.Options}, true
+}
+
+func sockseekError(w http.ResponseWriter, status int, message, code string) {
+	writeJSON(w, status, map[string]string{"error": message, "code": code})
+}
+
+func sockseekSummary(id string, lifecycle map[string]any) map[string]any {
+	return map[string]any{"jobId": id, "display": map[string]any{"kind": "Song"}, "lifecycle": lifecycle}
+}
+
+// writeSockseekJob answers with a job's details. Like the daemon, it leaves out unknown values.
+func writeSockseekJob(w http.ResponseWriter, id string, lifecycle map[string]any, downloadPath string) {
+	file := map[string]any{"bytesTransferred": 0, "reused": false}
+	if downloadPath != "" {
+		file["downloadPath"] = downloadPath
+	}
+	writeJSON(w, 200, map[string]any{
+		"summary": sockseekSummary(id, lifecycle),
+		"payload": map[string]any{"kind": "Song", "file": file},
+	})
 }
 
 func (s *Sockseek) status(w http.ResponseWriter, id string) {
@@ -130,7 +181,7 @@ func (s *Sockseek) status(w http.ResponseWriter, id string) {
 	j := s.jobs[id]
 	if j == nil {
 		s.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"message": "no such job"})
+		sockseekError(w, 404, "Not found.", "not-found")
 		return
 	}
 	j.polls++
@@ -138,11 +189,11 @@ func (s *Sockseek) status(w http.ResponseWriter, id string) {
 	s.mu.Unlock()
 
 	if cancelled {
-		writeJSON(w, 200, map[string]any{"summary": map[string]string{"lifecycleState": "Terminal", "terminalOutcome": "Failed", "failureReason": "Cancelled"}})
+		writeSockseekJob(w, id, map[string]any{"lifecycleState": "Terminal", "activityPhase": "None", "terminalOutcome": "Cancelled", "failureReason": "Cancelled", "skipReason": "None"}, "")
 		return
 	}
 	if plan.Hang || polls < max(plan.Polls, 1) {
-		writeJSON(w, 200, map[string]any{"summary": map[string]string{"lifecycleState": "Running", "activityPhase": "Downloading"}})
+		writeSockseekJob(w, id, map[string]any{"lifecycleState": "Running", "activityPhase": "Downloading", "terminalOutcome": "None", "skipReason": "None"}, "")
 		return
 	}
 
@@ -150,7 +201,8 @@ func (s *Sockseek) status(w http.ResponseWriter, id string) {
 	if outcome == "" {
 		outcome = "Succeeded"
 	}
-	ok := outcome == "Succeeded" || outcome == "PartialSuccess" || outcome == "Skipped"
+	skippedMissing := outcome == "Skipped" && plan.SkipReason != "" && plan.SkipReason != "AlreadyExists"
+	ok := outcome != "Failed" && !skippedMissing
 	downloadPath := plan.DownloadPath
 	if downloadPath == "" {
 		dir, ext := "/music", plan.Ext
@@ -172,16 +224,18 @@ func (s *Sockseek) status(w http.ResponseWriter, id string) {
 		s.OnDone(j.req, downloadPath)
 	}
 
-	summary := map[string]any{
-		"lifecycleState": "Terminal", "terminalOutcome": outcome,
-		"failureReason": plan.FailureReason, "failureMessage": plan.FailureMessage, "failureDetail": plan.FailureDetail,
+	lifecycle := map[string]any{"lifecycleState": "Terminal", "activityPhase": "None", "terminalOutcome": outcome, "skipReason": "None"}
+	switch outcome {
+	case "Skipped":
+		lifecycle["skipReason"] = plan.SkipReason
+		if plan.SkipReason == "" {
+			lifecycle["skipReason"] = "AlreadyExists"
+		}
+	case "Failed":
+		lifecycle["failureReason"], lifecycle["failureMessage"] = plan.FailureReason, plan.FailureMessage
 	}
-	if outcome == "Skipped" {
-		summary["skipReason"] = "AlreadyExists"
+	if !ok {
+		downloadPath = ""
 	}
-	var payload any
-	if ok {
-		payload = map[string]string{"downloadPath": downloadPath}
-	}
-	writeJSON(w, 200, map[string]any{"summary": summary, "payload": payload})
+	writeSockseekJob(w, id, lifecycle, downloadPath)
 }

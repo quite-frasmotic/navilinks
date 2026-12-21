@@ -32,12 +32,17 @@ private: make it public in its package settings, or log the VM in once with a to
 
 **Networks.** `navilinks` must share a Docker network with Traefik, Navidrome (`navidrome:4533`) and
 Sockseek (`sockseek:5030`). Add those networks to `compose.yaml` (`networks:` with `external: true`).
-Never route anything to Sockseek; its API has no authentication.
+
+**Sockseek.** Needs 4.0.0-beta.4 or later (checked with 4.0.0-beta.9); 3.x and earlier 4.0 builds have a
+different API. The daemon requires sign-in: create a key in its WebUI under **System → API**, or with
+`sockseek auth keys create navilinks` while the daemon is stopped, and put it in `SOCKSEEK_API_KEY`.
+A daemon run with `--no-auth` needs no key, but must then not be reachable from outside the Docker network.
 
 **Folders and user.** The container runs as `$PUID:$PGID` (default 1000:1000) and needs to write
 `$DOCKER_DATA_DIR/navilinks` (MP4 cache, `jobs.json`, quarantine) and `$GRABBED_DIR` (a folder inside
 the Navidrome library). It also deletes files Sockseek writes, so run Sockseek as the same user or share
-a group with group-writable folders. grabsong refuses to start if a folder is not writable.
+a group with group-writable folders (its Docker image defaults to user 1654). grabsong refuses to start
+if a folder is not writable.
 
 ```sh
 set -a; . ./.env; set +a
@@ -111,6 +116,7 @@ stops start-up with every error listed.
 | `SITE_NAME`, `THEME_COLOR` | `Navidrome`, `#5b5fd5` | Embed branding |
 | `GRABSONG_API_KEY` | unset | API disabled without it (`openssl rand -hex 32`) |
 | `SOCKSEEK_URL`, `SOCKSEEK_PROFILE` | `http://sockseek:5030`, unset | Daemon address; profile to apply |
+| `SOCKSEEK_API_KEY` | unset | Key for the daemon; needed unless it runs with `--no-auth` |
 | `SOCKSEEK_OUTPUT_DIR` | unset | The quarantine as Sockseek sees it |
 | `GRABSONG_QUARANTINE_DIR`, `GRABSONG_LIBRARY_DIR` | unset | The quarantine and the library folder as navilinks sees them. Unset: no checks, downloads go straight to the library |
 | `ALLOWED_EXTENSIONS`, `MAX_FILE_MB` | audio types, `500` | Quarantine limits |
@@ -169,4 +175,5 @@ Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in
 - Depends on unofficial or experimental interfaces: Navidrome's share page markup, Spotify's embed page
   (`internal/spotgo`), Sockseek's daemon API.
 - Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify; all testing
-  used the mocks.
+  used the mocks. The exception: downloads were run through a real Sockseek 4.0.0-beta.9 daemon in its
+  mock-files mode (no Soulseek connection).
