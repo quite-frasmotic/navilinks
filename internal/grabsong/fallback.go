@@ -95,11 +95,12 @@ func (s *Server) downloadVideo(ctx context.Context, dir, videoID string) (file s
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.DownloadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "yt-dlp", "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-progress",
-		"--js-runtimes", "quickjs", "--match-filters", "!is_live", "--max-filesize", strconv.FormatInt(s.cfg.MaxFileBytes, 10),
-		"--format", "bestaudio[acodec=opus]/bestaudio", "--extract-audio", "--audio-format", "opus",
-		"--embed-thumbnail", "--convert-thumbnails", "png", "--postprocessor-args", squareCover,
-		"--output", filepath.Join(dir, "audio.%(ext)s"), "--", "https://www.youtube.com/watch?v="+videoID)
+	args, err := s.ytdlpArgs(dir)
+	if err != nil {
+		return "", err
+	}
+	args = append(args, "--", "https://www.youtube.com/watch?v="+videoID)
+	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir} // none of our passwords
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -111,6 +112,29 @@ func (s *Server) downloadVideo(ctx context.Context, dir, videoID string) (file s
 		return "", userErr("YouTube download failed", "no file: "+lastLine(string(output)))
 	}
 	return file, nil
+}
+
+func (s *Server) ytdlpArgs(dir string) ([]string, error) {
+	args := []string{"--ignore-config", "--no-cache-dir", "--no-playlist", "--no-progress",
+		"--js-runtimes", "quickjs", "--match-filters", "!is_live", "--max-filesize", strconv.FormatInt(s.cfg.MaxFileBytes, 10),
+		"--format", "bestaudio[acodec=opus]/bestaudio", "--extract-audio", "--audio-format", "opus",
+		"--embed-thumbnail", "--convert-thumbnails", "png", "--postprocessor-args", squareCover,
+		"--output", filepath.Join(dir, "audio.%(ext)s")}
+	if s.cfg.YouTubeCookies == "" {
+		return args, nil
+	}
+	cookies, err := copyCookies(s.cfg.YouTubeCookies, dir)
+	return append(args, "--cookies", cookies), err
+}
+
+// copyCookies gives each download its own copy, because yt-dlp writes the cookies back to the file.
+func copyCookies(file, dir string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", userErr("YouTube download failed", "YOUTUBE_COOKIES: "+err.Error())
+	}
+	cookies := filepath.Join(dir, "cookies.txt")
+	return cookies, os.WriteFile(cookies, data, 0o600)
 }
 
 func lastLine(s string) string {

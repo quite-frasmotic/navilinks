@@ -65,6 +65,7 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
     Sockseek's relative path; album tracks go to `<Artist> - <Album>/<NN> - <Title>.<ext>`.
 - **YouTube fallback** (`internal/grabsong/fallback.go`). Runs `yt-dlp` when a YouTube link's song has no
   usable file on Soulseek (`canFallBack`; not for `daemonErr`s). The file goes through `checkAndMove`.
+  Each download gets its own copy of `YOUTUBE_COOKIES`, since yt-dlp writes cookies back.
   Tests put a fake `yt-dlp` first in `PATH`; `dev` turns the fallback off.
 - **Album tags** (`internal/grabsong/tags.go`). Navidrome groups by `musicbrainz_albumid`, else by album
   artist, album, album version and (before v0.65) release date. `writeTags` gives all tracks of an album

@@ -42,6 +42,8 @@ services:
       # SOCKSEEK_PROFILE: music
       # Songs from YouTube links that Soulseek does not have are taken from YouTube, unless:
       # YOUTUBE_FALLBACK: "false"
+      # If YouTube asks to "confirm you're not a bot": a cookies file in ${DOCKER_DATA_DIR}/navilinks
+      # YOUTUBE_COOKIES: /data/youtube-cookies.txt
       # Optional: once a song is in the library, send Discord's bot to fxdrome for the player embed
       # GRABSONG_REDIRECT_TO_FXDROME: "true"
     volumes:

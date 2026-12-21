@@ -231,6 +231,13 @@ func TestGrabsongConfiguration(t *testing.T) {
 			contains(t, p.Logs(), missing+" is required")
 		})
 	}
+	t.Run("exits 1 when YOUTUBE_COOKIES cannot be read", func(t *testing.T) {
+		env := map[string]string{"MODULES": "grabsong", "NAVIDROME_URL": "http://x", "NAVIDROME_PUBLIC_URL": "http://x", "NAVIDROME_USER": "u",
+			"NAVIDROME_PASSWORD": "p", "GRABSONG_DATA_DIR": t.TempDir(), "YOUTUBE_COOKIES": "/no/such/cookies.txt"}
+		p := run(t, env)
+		equal(t, p.ExitCode(t), 1)
+		contains(t, p.Logs(), "YOUTUBE_COOKIES cannot be read: open /no/such/cookies.txt")
+	})
 	t.Run("answers /healthz, / and rejects bad requests", func(t *testing.T) {
 		g := newGrabsong(t, gsOptions{})
 		equal(t, get(t, g.svc.URL+"/healthz").Body, "ok\n")
@@ -844,6 +851,22 @@ func TestGrabsongYouTubeFallback(t *testing.T) {
 		args, _ := os.ReadFile(calls)
 		contains(t, string(args), "-- https://www.youtube.com/watch?v=musicvideo1")
 		g.svc.WaitLog(t, "No results on Soulseek")
+	})
+	t.Run("passes yt-dlp a copy of YOUTUBE_COOKIES", func(t *testing.T) {
+		t.Parallel()
+		d := newQuarantine(t)
+		searchPath, calls := fakeYTDLP(t, 260)
+		cookies := filepath.Join(t.TempDir(), "cookies.txt")
+		os.WriteFile(cookies, []byte("# Netscape HTTP Cookie File\n"), 0o400)
+		env := with(d.env(), map[string]string{"PATH": searchPath, "YOUTUBE_COOKIES": cookies})
+		g := newGrabsong(t, gsOptions{env: env, plan: notFound})
+		g.nd.AddPending(mocks.Song{ID: "yt-1", Title: "Fresh Download", Artist: "Stub Collective", Album: "Fresh Download", Duration: 260})
+		j := g.grab(map[string]any{"url": "https://youtu.be/musicvideo1", "wait": 20})
+		equal(t, j["state"], any("done"), j["error"])
+		args, _ := os.ReadFile(calls)
+		contains(t, string(args), "/.youtube-")
+		contains(t, string(args), "/cookies.txt -- https://")
+		notContains(t, string(args), cookies)
 	})
 	t.Run("album tracks from Soulseek and YouTube join the album in Navidrome", func(t *testing.T) {
 		t.Parallel()

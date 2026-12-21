@@ -65,7 +65,8 @@ type Config struct {
 	AllowedExtensions []string
 	MaxFileBytes      int64
 	FFprobeTimeout    time.Duration
-	YouTubeFallback   bool // download from YouTube what Soulseek lacks; needs the quarantine
+	YouTubeFallback   bool   // download from YouTube what Soulseek lacks; needs the quarantine
+	YouTubeCookies    string // cookies file for yt-dlp, in Netscape format
 }
 
 // Server is the grabsong module.
@@ -136,6 +137,7 @@ func (s *Server) Configure(getenv func(string) string) []string {
 		c.FxdromeURL = env.URL(getenv("FXDROME_PUBLIC_URL"))
 	}
 	c.YouTubeFallback = c.QuarantineDir != "" && env.Bool(getenv("YOUTUBE_FALLBACK"), true)
+	c.YouTubeCookies = strings.TrimSpace(getenv("YOUTUBE_COOKIES"))
 	s.cfg = c
 
 	var errs []string
@@ -154,6 +156,11 @@ func (s *Server) Configure(getenv func(string) string) []string {
 	}
 	if c.QuarantineDir != "" || c.LibraryDir != "" {
 		errs = append(errs, c.quarantineErrors()...)
+	}
+	if c.YouTubeCookies != "" {
+		if _, err := os.ReadFile(c.YouTubeCookies); err != nil {
+			errs = append(errs, "YOUTUBE_COOKIES cannot be read: "+err.Error())
+		}
 	}
 	return errs
 }

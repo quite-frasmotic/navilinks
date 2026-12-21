@@ -36,6 +36,13 @@ up on YouTube Music first. Problems with Sockseek itself do not trigger the fall
 quarantine; `YOUTUBE_FALLBACK=false` turns it off. YouTube changes often: if downloads start failing,
 an image with a newer `yt-dlp` is usually the fix.
 
+If YouTube asks the server to "confirm you're not a bot", give `yt-dlp` the cookies of a YouTube session
+with `YOUTUBE_COOKIES`: a cookies file in Netscape format, exported as the
+[yt-dlp wiki](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) describes
+(from a private window you then close, so YouTube does not rotate them). Use a spare account: YouTube
+may block accounts used this way. The file is read for every download and never changed, so it can
+be replaced without a restart.
+
 **Albums.** For a Bandcamp album, YouTube Music album or YouTube playlist, each track Navidrome does
 not have yet is downloaded separately (three at a time) and saved as
 `<Artist> - <Album>/<NN> - <Title>.<ext>` (`Various Artists - <Playlist>/…` for mixed playlists).
@@ -162,6 +169,7 @@ stops start-up with every error listed.
 | `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
 | `SPOTIFY_URL` | `https://open.spotify.com` | Where the embed page is read (for tests) |
 | `YOUTUBE_FALLBACK` | `true` | Take songs from YouTube links that Soulseek does not have from YouTube. Needs the quarantine |
+| `YOUTUBE_COOKIES` | | Path of a YouTube cookies file (Netscape format) for `yt-dlp`, inside the container |
 | `BANDCAMP_URL` | `https://{artist}.bandcamp.com` | Where Bandcamp pages are read (for tests) |
 | `YOUTUBE_URL` | `https://www.youtube.com` | Where YouTube pages are read (for tests) |
 | `YOUTUBE_MUSIC_URL` | `https://music.youtube.com` | Where YouTube playlists and albums are read (for tests) |
