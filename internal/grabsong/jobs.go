@@ -277,6 +277,11 @@ func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
 	st.setState(job, stateDownloading)
 	g := grab{key: job.Key, meta: job.Meta}
 	libraryPath, err := s.fetchFromSoulseek(ctx, job, g)
+	if s.canFallBack(g.meta, err) {
+		st.update(job, func(j *Job) { j.Detail = "YouTube" })
+		st.setState(job, stateDownloading)
+		libraryPath, err = s.fetchFromYouTube(ctx, g, err)
+	}
 	if err != nil {
 		return nil, err
 	}

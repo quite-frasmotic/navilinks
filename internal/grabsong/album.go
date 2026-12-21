@@ -141,6 +141,14 @@ func (s *Server) downloadMissing(ctx context.Context, job *Job) error {
 }
 
 func (s *Server) downloadTrack(ctx context.Context, g grab) (libraryPath string, err error) {
+	libraryPath, err = s.trackFromSoulseek(ctx, g)
+	if s.canFallBack(g.meta, err) {
+		return s.fetchFromYouTube(ctx, g, err)
+	}
+	return libraryPath, err
+}
+
+func (s *Server) trackFromSoulseek(ctx context.Context, g grab) (libraryPath string, err error) {
 	file, err := s.download(ctx, g, func(string, string) {})
 	if err != nil || !s.needsCheck(g.key, file) {
 		return "", err

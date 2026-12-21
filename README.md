@@ -20,13 +20,21 @@ two modules on their own ports and hostnames:
 Spotify metadata comes from Spotify's public embed page (`internal/spotgo`, no API key). It gives
 title, artists, year, length and cover, but no album name. Bandcamp metadata comes from the data
 embedded in its public pages (`internal/bandcamp`), YouTube metadata from its watch pages and
-YouTube Music's playlist pages (`internal/youtube`). The audio always comes from Soulseek.
+YouTube Music's playlist pages (`internal/youtube`). The audio comes from
+Soulseek; for YouTube links, what Soulseek does not have is taken from YouTube.
 
 **YouTube.** `/watch?v=`, `/shorts/`, `youtu.be`, `/playlist?list=` and YouTube Music's
 `/browse/MPREb_…` album links work. Labels' uploads ("Artist - Topic", most of YouTube Music) name
 artist, title, album and length exactly, and so do album pages. For other videos artist and title are
 worked out from the video title and channel, and the length is not compared, as music videos are often
 longer than the song. A video link inside a playlist means just that video.
+
+**YouTube fallback.** When Soulseek has no usable file for a song from a YouTube link, grabsong downloads
+the video's audio with `yt-dlp` (Opus, as YouTube has it, about 130 kbit/s). It goes through the same
+checks as any other file. For album tracks that YouTube lists as a music video, the song itself is looked
+up on YouTube Music first. Problems with Sockseek itself do not trigger the fallback. It needs the
+quarantine; `YOUTUBE_FALLBACK=false` turns it off. YouTube changes often: if downloads start failing,
+an image with a newer `yt-dlp` is usually the fix.
 
 **Albums.** For a Bandcamp album, YouTube Music album or YouTube playlist, each track Navidrome does
 not have yet is downloaded separately (three at a time) and saved as
@@ -153,6 +161,7 @@ stops start-up with every error listed.
 | `GRABSONG_REDIRECT_TO_FXDROME` | `false` | Once shared, send Discord's bot to fxdrome for the player embed |
 | `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
 | `SPOTIFY_URL` | `https://open.spotify.com` | Where the embed page is read (for tests) |
+| `YOUTUBE_FALLBACK` | `true` | Take songs from YouTube links that Soulseek does not have from YouTube. Needs the quarantine |
 | `BANDCAMP_URL` | `https://{artist}.bandcamp.com` | Where Bandcamp pages are read (for tests) |
 | `YOUTUBE_URL` | `https://www.youtube.com` | Where YouTube pages are read (for tests) |
 | `YOUTUBE_MUSIC_URL` | `https://music.youtube.com` | Where YouTube playlists and albums are read (for tests) |

@@ -63,6 +63,9 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
     detects an ffconcat playlist named `.mp3` and opens the files it lists. A test covers this.
   - The file is then hard-linked or copied (never overwriting) into `GRABSONG_LIBRARY_DIR`. Songs keep
     Sockseek's relative path; album tracks go to `<Artist> - <Album>/<NN> - <Title>.<ext>`.
+- **YouTube fallback** (`internal/grabsong/fallback.go`). Runs `yt-dlp` when a YouTube link's song has no
+  usable file on Soulseek (`canFallBack`; not for `daemonErr`s). The file goes through `checkAndMove`.
+  Tests put a fake `yt-dlp` first in `PATH`; `dev` turns the fallback off.
 - **Album tags** (`internal/grabsong/tags.go`). Navidrome groups by `musicbrainz_albumid`, else by album
   artist, album, album version and (before v0.65) release date. `writeTags` gives all tracks of an album
   the same ones, using ffmpeg with an ffmetadata file, and drops all tags not in `keptTags`. ffmpeg cannot

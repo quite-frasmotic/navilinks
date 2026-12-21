@@ -91,7 +91,7 @@ func (s *Server) download(ctx context.Context, g grab, progress func(sockseekJob
 		JobID string `json:"jobId"`
 	}
 	if err := s.sockseek(ctx, "POST", "/api/jobs", s.songRequest(g), &submitted); err != nil {
-		return downloaded{}, userErr("Could not submit to the Sockseek daemon", err)
+		return downloaded{}, daemonErr("Could not submit to the Sockseek daemon", err)
 	}
 	progress(submitted.JobID, "")
 
@@ -102,7 +102,7 @@ func (s *Server) download(ctx context.Context, g grab, progress func(sockseekJob
 		var detail jobDetail
 		if err := s.sockseek(ctx, "GET", "/api/jobs/"+submitted.JobID, nil, &detail); err != nil {
 			if failures++; failures >= 5 {
-				return downloaded{}, userErr("Lost contact with the Sockseek daemon", err)
+				return downloaded{}, daemonErr("Lost contact with the Sockseek daemon", err)
 			}
 			continue
 		}

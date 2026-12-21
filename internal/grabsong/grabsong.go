@@ -65,6 +65,7 @@ type Config struct {
 	AllowedExtensions []string
 	MaxFileBytes      int64
 	FFprobeTimeout    time.Duration
+	YouTubeFallback   bool // download from YouTube what Soulseek lacks; needs the quarantine
 }
 
 // Server is the grabsong module.
@@ -134,6 +135,7 @@ func (s *Server) Configure(getenv func(string) string) []string {
 	if redirect {
 		c.FxdromeURL = env.URL(getenv("FXDROME_PUBLIC_URL"))
 	}
+	c.YouTubeFallback = c.QuarantineDir != "" && env.Bool(getenv("YOUTUBE_FALLBACK"), true)
 	s.cfg = c
 
 	var errs []string
@@ -224,6 +226,10 @@ func (s *Server) Start() error {
 			if _, err := exec.LookPath(tool); err != nil {
 				return fmt.Errorf("grabsong: %s not found (needed for GRABSONG_QUARANTINE_DIR)", tool)
 			}
+		}
+		if _, err := exec.LookPath("yt-dlp"); err != nil && c.YouTubeFallback {
+			log.Print("grabsong: yt-dlp not found; songs missing on Soulseek are not taken from YouTube")
+			s.cfg.YouTubeFallback = false
 		}
 	} else {
 		log.Print("grabsong: GRABSONG_QUARANTINE_DIR is not set; downloads go into the library unchecked")

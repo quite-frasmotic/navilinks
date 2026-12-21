@@ -26,6 +26,8 @@ type Track struct {
 	Year        string
 	DurationSec int
 	Cover       string
+	VideoID     string
+	MusicVideo  bool // on albums: VideoID is not the song itself but a video of it
 }
 
 // Playlist is a playlist or an album from YouTube Music.
@@ -100,6 +102,28 @@ func (c *Client) Playlist(ctx context.Context, id string) (*Playlist, error) {
 	return parsePlaylist(page, strings.HasPrefix(id, albumPrefix) || strings.HasPrefix(id, browsePrefix))
 }
 
+// Songs searches YouTube Music and returns the songs, not videos, with artist, title and video ID.
+func (c *Client) Songs(ctx context.Context, query string) ([]Track, error) {
+	page, err := c.get(ctx, c.MusicURL+"/search?q="+url.QueryEscape(query))
+	if err != nil {
+		return nil, err
+	}
+	data, err := musicData(page, "search")
+	if err != nil {
+		return nil, err
+	}
+	var songs []Track
+	collect(data, "musicResponsiveListItemRenderer", func(node any) {
+		var row playlistRow
+		convert(node, &row)
+		if videoType(node) == labelAudio && row.Item.VideoID != "" {
+			artist := strings.TrimPrefix(row.column(1).String(), "Song • ")
+			songs = append(songs, Track{Artist: artist, Title: withoutGuests(row.column(0).String()), VideoID: row.Item.VideoID})
+		}
+	})
+	return songs, nil
+}
+
 func (c *Client) get(ctx context.Context, pageURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", pageURL, nil)
 	if err != nil {
@@ -152,7 +176,7 @@ const topicSuffix = " - Topic"
 func coverURL(id string) string { return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" }
 
 func (v video) track(id string) *Track {
-	t := &Track{Cover: coverURL(id)}
+	t := &Track{Cover: coverURL(id), VideoID: id}
 	if artist, isTopic := strings.CutSuffix(v.Channel, topicSuffix); isTopic {
 		t.Artist, t.Title, t.DurationSec = artist, withoutGuests(v.Title), v.Seconds
 		t.addLabelInfo(v.Description)
@@ -302,7 +326,7 @@ func (r playlistRow) seconds() int {
 var releaseYear = regexp.MustCompile(`\b\d{4}$`)
 
 func parsePlaylist(page []byte, isAlbum bool) (*Playlist, error) {
-	data, err := musicData(page)
+	data, err := musicData(page, "browse")
 	if err != nil {
 		return nil, err
 	}
@@ -332,6 +356,7 @@ func (p *Playlist) addTracks(shelf any, isAlbum bool) {
 		track := row.playlistTrack(videoType(node))
 		if isAlbum {
 			track = row.albumTrack(p)
+			track.MusicVideo = videoType(node) != labelAudio
 		}
 		if track.Title != "" && track.Artist != "" { // deleted videos have no artist
 			p.Tracks = append(p.Tracks, track)
@@ -348,7 +373,7 @@ func (r playlistRow) albumTrack(album *Playlist) Track {
 		artist = names.Runs[0].Text
 	}
 	return Track{Artist: artist, Title: withoutGuests(r.column(0).String()), Album: album.Title,
-		Year: album.Year, DurationSec: r.seconds(), Cover: album.Cover}
+		Year: album.Year, DurationSec: r.seconds(), Cover: album.Cover, VideoID: r.Item.VideoID}
 }
 
 const (
@@ -366,7 +391,8 @@ func (r playlistRow) playlistTrack(kind string) Track {
 	if kind != labelAudio && kind != musicVideo { // somebody's upload
 		return *video{Title: title, Channel: artists.String(), Seconds: r.seconds()}.track(r.Item.VideoID)
 	}
-	t := Track{Title: withoutGuests(title), Album: r.column(2).String(), Cover: coverURL(r.Item.VideoID)}
+	t := Track{Title: withoutGuests(title), Album: r.column(2).String(), Cover: coverURL(r.Item.VideoID),
+		VideoID: r.Item.VideoID}
 	if len(artists.Runs) > 0 {
 		t.Artist = artists.Runs[0].Text
 	}
@@ -407,17 +433,18 @@ func embedded(page []byte, name string, out any) error {
 }
 
 var (
-	browseData = regexp.MustCompile(`initialData\.push\(\{path: '(?:\\/|\\x2f|/)browse',.*?data: '((?:[^'\\]|\\.)*)'`)
-	jsEscape   = regexp.MustCompile(`\\(?:x[0-9a-fA-F]{2}|.)`)
+	pageData = regexp.MustCompile(`initialData\.push\(\{path: '(?:\\/|\\x2f|/)(browse|search)',.*?data: '((?:[^'\\]|\\.)*)'`)
+	jsEscape = regexp.MustCompile(`\\(?:x[0-9a-fA-F]{2}|.)`)
 )
 
-// musicData decodes the JSON that a YouTube Music page holds in a JavaScript string.
-func musicData(page []byte) (data any, err error) {
-	literal := browseData.FindSubmatch(page)
-	if literal == nil {
-		return nil, errors.New("page has no browse data (YouTube changed it?)")
+// musicData decodes the JSON that a YouTube Music page holds in a JavaScript string. kind is
+// "browse" or "search".
+func musicData(page []byte, kind string) (data any, err error) {
+	literal := pageData.FindSubmatch(page)
+	if literal == nil || string(literal[1]) != kind {
+		return nil, fmt.Errorf("page has no %s data (YouTube changed it?)", kind)
 	}
-	decoded := jsEscape.ReplaceAllFunc(literal[1], func(escape []byte) []byte {
+	decoded := jsEscape.ReplaceAllFunc(literal[2], func(escape []byte) []byte {
 		if escape[1] == 'x' {
 			code, _ := strconv.ParseUint(string(escape[2:]), 16, 8)
 			return []byte(string(rune(code)))

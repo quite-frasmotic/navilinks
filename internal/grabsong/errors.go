@@ -10,14 +10,19 @@ import (
 // userError is an error whose message is safe to show in embeds and API responses.
 // Detail goes to the logs only.
 type userError struct {
-	msg    string
-	detail string
+	msg        string
+	detail     string
+	daemonDown bool // the Sockseek daemon is the problem, not the song
 }
 
 func (e *userError) Error() string { return e.msg }
 
 func userErr(msg string, detail ...any) error {
 	return &userError{msg: msg, detail: fmt.Sprint(detail...)}
+}
+
+func daemonErr(msg string, err error) error {
+	return &userError{msg: msg, detail: err.Error(), daemonDown: true}
 }
 
 // navidromeErr turns a Subsonic client error into a userError.

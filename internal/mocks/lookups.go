@@ -238,6 +238,8 @@ func (yt *YouTube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		youtubePage(w, "ytInitialPlayerResponse", map[string]any{"videoDetails": map[string]any{
 			"title": video.Title, "author": video.Channel, "lengthSeconds": fmt.Sprint(video.DurationSec), "shortDescription": description,
 		}})
+	case r.URL.Path == "/search":
+		yt.searchPage(w, r.URL.Query().Get("q"))
 	case r.URL.Path == "/watch": // unavailable videos still answer 200
 		youtubePage(w, "ytInitialPlayerResponse", map[string]any{"playabilityStatus": map[string]any{"status": "ERROR"}})
 	case (r.URL.Path == "/playlist" || isBrowse) && isPlaylist:
@@ -259,12 +261,27 @@ func (yt *YouTube) musicPage(w http.ResponseWriter, p YouTubePlaylist) {
 		header["subtitle"], header["straplineTextOne"] = textRuns("Album • 2024"), textRuns(p.Artist)
 		shelf = "musicShelfRenderer"
 	}
-	data, _ := json.Marshal([]any{
+	musicData(w, "browse", []any{
 		map[string]any{"musicResponsiveHeaderRenderer": header},
 		map[string]any{shelf: map[string]any{"contents": rows}},
 	})
+}
+
+// searchPage finds the videos whose title is part of the query.
+func (yt *YouTube) searchPage(w http.ResponseWriter, query string) {
+	rows := []any{}
+	for id, v := range yt.Videos {
+		if strings.Contains(query, v.Title) {
+			rows = append(rows, musicRow(id, v, false))
+		}
+	}
+	musicData(w, "search", rows)
+}
+
+func musicData(w http.ResponseWriter, kind string, content any) {
+	data, _ := json.Marshal(content)
 	literal := strings.NewReplacer(`\`, `\\`, `"`, `\x22`, `'`, `\x27`).Replace(string(data))
-	fmt.Fprintf(w, `<script>initialData.push({path: '\/browse', params: JSON.parse('\x7b\x7d'), data: '%s'});</script>`, literal)
+	fmt.Fprintf(w, `<script>initialData.push({path: '\/%s', params: JSON.parse('\x7b\x7d'), data: '%s'});</script>`, kind, literal)
 }
 
 func textRuns(s string) map[string]any {

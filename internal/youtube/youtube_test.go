@@ -58,7 +58,7 @@ func TestVideo(t *testing.T) {
 		"audio":   {Artist: "A", Title: "B", DurationSec: 200},
 		"blocked": {Artist: "A", Title: "B"},
 	} {
-		want.Cover = cover(id)
+		want.Cover, want.VideoID = cover(id), id
 		if got, err := c.Video(context.Background(), id); err != nil || *got != want {
 			t.Errorf("%s: got %+v, %v", id, got, err)
 		}
@@ -94,9 +94,9 @@ func TestParseAlbum(t *testing.T) {
 	}, ",")
 	got, err := parsePlaylist(musicPage(header, "musicShelfRenderer", rows), true)
 	want := &Playlist{Title: "Things", Artist: "Band", Year: "2001", Cover: "big", Tracks: []Track{
-		{Artist: "Band", Title: `It's "One"`, Album: "Things", Year: "2001", DurationSec: 214, Cover: "big"},
-		{Artist: "Band", Title: "Two – Résumé", Album: "Things", Year: "2001", DurationSec: 3723, Cover: "big"},
-		{Artist: "Other", Title: "Three - 2011 Remaster", Album: "Things", Year: "2001", DurationSec: 120, Cover: "big"},
+		{Artist: "Band", Title: `It's "One"`, Album: "Things", Year: "2001", DurationSec: 214, Cover: "big", VideoID: "id", MusicVideo: true},
+		{Artist: "Band", Title: "Two – Résumé", Album: "Things", Year: "2001", DurationSec: 3723, Cover: "big", VideoID: "id"},
+		{Artist: "Other", Title: "Three - 2011 Remaster", Album: "Things", Year: "2001", DurationSec: 120, Cover: "big", VideoID: "id"},
 	}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)
@@ -124,9 +124,9 @@ func TestParsePlaylist(t *testing.T) {
 	got, err := parsePlaylist(musicPage(header, "musicPlaylistShelfRenderer", rows), false)
 	cover := coverURL("id")
 	want := &Playlist{Title: "Mix", Artist: variousArtists, Truncated: true, Tracks: []Track{
-		{Artist: "A", Title: "One", Album: "Record", DurationSec: 214, Cover: cover},
-		{Artist: "A", Title: "Two", Cover: cover},
-		{Artist: "C", Title: "Three", Cover: cover},
+		{Artist: "A", Title: "One", Album: "Record", DurationSec: 214, Cover: cover, VideoID: "id"},
+		{Artist: "A", Title: "Two", Cover: cover, VideoID: "id"},
+		{Artist: "C", Title: "Three", Cover: cover, VideoID: "id"},
 	}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)

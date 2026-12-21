@@ -10,7 +10,8 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /navilinks ./cmd/navilinks
 
 FROM alpine:3
-RUN apk add --no-cache ffmpeg \
+# yt-dlp needs a JavaScript runtime for YouTube; QuickJS is by far the smallest.
+RUN apk add --no-cache ffmpeg yt-dlp yt-dlp-ejs-rt-quickjs \
  && mkdir -p /data/fxdrome /data/grabsong \
  && chown -R 1000:1000 /data
 COPY --from=build /navilinks /usr/local/bin/navilinks

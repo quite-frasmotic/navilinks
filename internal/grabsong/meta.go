@@ -25,6 +25,9 @@ type Meta struct {
 	DurationSec int    `json:"durationSec"`
 	Year        string `json:"year"`
 	Cover       string `json:"cover"`
+
+	VideoID    string `json:"videoId,omitempty"`    // on YouTube; downloaded when Soulseek lacks the song
+	MusicVideo bool   `json:"musicVideo,omitempty"` // that video may differ from the song on the album
 }
 
 func (s *Server) resolveMeta(ctx context.Context, link Link) (*Meta, error) {
@@ -193,7 +196,8 @@ func (s *Server) resolveYouTubePlaylist(ctx context.Context, link Link) (*Meta, 
 }
 
 func youtubeMeta(t youtube.Track) *Meta {
-	return &Meta{Artist: t.Artist, Title: t.Title, Album: t.Album, DurationSec: t.DurationSec, Year: t.Year, Cover: t.Cover}
+	return &Meta{Artist: t.Artist, Title: t.Title, Album: t.Album, DurationSec: t.DurationSec, Year: t.Year, Cover: t.Cover,
+		VideoID: t.VideoID, MusicVideo: t.MusicVideo}
 }
 
 func trackMeta(release *bandcamp.Release, t bandcamp.Track) *Meta {

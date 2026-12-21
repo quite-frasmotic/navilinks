@@ -99,6 +99,7 @@ func main() {
 		"BANDCAMP_URL":                 "http://127.0.0.1:8002/{artist}",
 		"YOUTUBE_URL":                  "http://127.0.0.1:8003",
 		"YOUTUBE_MUSIC_URL":            "http://127.0.0.1:8003",
+		"YOUTUBE_FALLBACK":             "false", // the seeded videos do not exist
 		"SOCKSEEK_POLL_MS":             "500",
 		"SCAN_POLL_MS":                 "1000",
 		"START_ON_HUMAN_VISIT":         "true",

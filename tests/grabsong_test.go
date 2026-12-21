@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -53,11 +54,15 @@ var youtubeMock = &mocks.YouTube{
 	Videos: map[string]mocks.YouTubeVideo{
 		"musicvideo1": {Title: "Stub Collective - Fresh Download (Official Video) [4K]", Channel: "Stub Collective", DurationSec: 300},
 		"albumtrack1": {Title: "Fresh Download (feat. Stub)", Channel: "The Mockingbirds - Topic", DurationSec: 200, LabelInfo: "Fixtures"},
+		"albumvideo1": {Title: "Signal (Official Video)", Channel: "The Mockingbirds", DurationSec: 260},
+		"signalaudio": {Title: "Signal", Channel: "The Mockingbirds - Topic", DurationSec: 100, LabelInfo: "Fixtures"},
+		"brokenvideo": {Title: "The Mockingbirds - Broken", Channel: "The Mockingbirds", DurationSec: 100},
 		"labelupload": {Title: "Test Pattern", Channel: "The Mockingbirds - Topic", DurationSec: 187, LabelInfo: "Fixtures"},
 	},
 	Playlists: map[string]mocks.YouTubePlaylist{
 		youtubeAlbum:        {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"labelupload", "albumtrack1"}},
 		"MPREb_mockalbum11": {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"labelupload", "albumtrack1"}},
+		"OLAK5uy_fallback1": {Title: "Fixtures", Artist: "The Mockingbirds", VideoIDs: []string{"signalaudio", "albumtrack1"}},
 		"PLmixedplaylist":   {Title: "My Mix", VideoIDs: []string{"musicvideo1", "labelupload"}},
 		"PLmuchtoolong123":  {Title: "Long", VideoIDs: slices.Repeat([]string{"labelupload"}, 101)},
 	},
@@ -771,6 +776,130 @@ func TestGrabsongYouTube(t *testing.T) {
 			equal(t, g.grab(map[string]any{"url": link, "wait": 5})["error"], any(want))
 		}
 	})
+}
+
+// fakeYTDLP returns a PATH with a yt-dlp that saves audio of the given length, and the file it
+// logs its arguments to. It fails for the video "brokenvideo".
+func fakeYTDLP(t *testing.T, seconds int) (searchPath, logFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	audio := filepath.Join(dir, "fixture.opus")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", fmt.Sprintf("sine=d=%d:r=8000", seconds),
+		"-c:a", "libopus", "-b:a", "8k", "-metadata", "title=Uploader's title", "-metadata", "MUSICBRAINZ_ALBUMID=x", audio).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v %s", err, out)
+	}
+	logFile = filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+echo "$*" >> '` + logFile + `'
+for arg; do
+	[ "$previous" = --output ] && output=$arg
+	previous=$arg
+done
+case $arg in *brokenvideo) echo "ERROR: [youtube] Sign in to confirm you're not a bot" >&2; exit 1;; esac
+cp '` + audio + `' "${output%\%(ext)s}opus"
+`
+	os.WriteFile(filepath.Join(dir, "yt-dlp"), []byte(script), 0o755)
+	return dir + ":" + os.Getenv("PATH"), logFile
+}
+
+// fileTags returns a file's tags with lowercase names.
+func fileTags(t *testing.T, file string) map[string]string {
+	t.Helper()
+	out, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json", file).Output()
+	if err != nil {
+		t.Fatalf("ffprobe %s: %v", file, err)
+	}
+	var info struct {
+		Streams []struct{ Tags map[string]string }
+		Format  struct{ Tags map[string]string }
+	}
+	json.Unmarshal(out, &info)
+	tags := map[string]string{}
+	for _, source := range []map[string]string{info.Streams[0].Tags, info.Format.Tags} {
+		for k, v := range source {
+			tags[strings.ToLower(k)] = v
+		}
+	}
+	return tags
+}
+
+func TestGrabsongYouTubeFallback(t *testing.T) {
+	if !hasFFprobe {
+		t.Skip("ffprobe not installed")
+	}
+	t.Parallel()
+	notFound := failing("Fresh Download", "Signal", "Broken")
+	t.Run("a song missing on Soulseek is taken from the linked video", func(t *testing.T) {
+		t.Parallel()
+		d := newQuarantine(t)
+		searchPath, calls := fakeYTDLP(t, 260)
+		g := newGrabsong(t, gsOptions{env: with(d.env(), map[string]string{"PATH": searchPath}), plan: notFound})
+		g.nd.AddPending(mocks.Song{ID: "yt-1", Title: "Fresh Download", Artist: "Stub Collective", Album: "Fresh Download", Duration: 260})
+		j := g.grab(map[string]any{"url": "https://youtu.be/musicvideo1", "wait": 20})
+		equal(t, j["state"], any("done"), j["error"])
+		tags := fileTags(t, filepath.Join(d.lib, "Stub Collective - Fresh Download", "Fresh Download.opus"))
+		equal(t, tags["title"]+"|"+tags["artist"]+"|"+tags["album"], "Fresh Download|Stub Collective|Fresh Download")
+		equal(t, tags["musicbrainz_albumid"], "")
+		equal(t, len(files(d.q)), 0, "files left in quarantine")
+		args, _ := os.ReadFile(calls)
+		contains(t, string(args), "-- https://www.youtube.com/watch?v=musicvideo1")
+		g.svc.WaitLog(t, "No results on Soulseek")
+	})
+	t.Run("album tracks from Soulseek and YouTube join the album in Navidrome", func(t *testing.T) {
+		t.Parallel()
+		d := newQuarantine(t)
+		searchPath, calls := fakeYTDLP(t, 100)
+		g := newGrabsong(t, gsOptions{env: with(d.env(), map[string]string{"PATH": searchPath}), plan: failing("Signal"),
+			write: func(req mocks.DownloadRequest, p string) {
+				os.MkdirAll(filepath.Dir(d.local(p)), 0o755)
+				os.WriteFile(d.local(p), mocks.WAV(float64(*req.SongQuery.Length), 440, 4000), 0o644)
+			}})
+		g.nd.AddAlbum(mocks.Album{Name: "Fixtures (Deluxe)", Artist: "The Mockingbirds", SongCount: 30, MusicBrainzID: "wrong"})
+		g.nd.AddAlbum(mocks.Album{Name: "Fixtures", Artist: "The Mockingbirds", SongCount: 1, MusicBrainzID: "mbid-1", ReleaseDate: map[string]int{"year": 2023, "month": 5}})
+		g.nd.AddPending(mocks.Song{ID: "yt-1", Title: "Signal", Artist: "The Mockingbirds", Album: "Fixtures", Duration: 100})
+		j := g.grab(map[string]any{"url": "https://music.youtube.com/playlist?list=OLAK5uy_fallback1", "wait": 20})
+		equal(t, j["state"], any("done"), j["error"])
+		notContains(t, j["message"].(string), "of 2 tracks")
+		for i, name := range []string{"01 - Signal.opus", "02 - Fresh Download.flac"} {
+			tags := fileTags(t, filepath.Join(d.lib, "The Mockingbirds - Fixtures", name))
+			equal(t, tags["album"]+"|"+tags["album_artist"]+"|"+tags["musicbrainz_albumid"]+"|"+tags["releasedate"], "Fixtures|The Mockingbirds|mbid-1|2023-05", name)
+			equal(t, tags["track"], fmt.Sprint(i+1), name)
+		}
+		args, _ := os.ReadFile(calls)
+		equal(t, strings.Count(string(args), "watch?v="), 1, "YouTube downloads")
+	})
+	t.Run("says so when YouTube fails too", func(t *testing.T) {
+		t.Parallel()
+		d := newQuarantine(t)
+		searchPath, _ := fakeYTDLP(t, 1)
+		g := newGrabsong(t, gsOptions{env: with(d.env(), map[string]string{"PATH": searchPath}), plan: notFound})
+		j := g.grab(map[string]any{"url": "https://youtu.be/brokenvideo", "wait": 20})
+		equal(t, j["error"], any("No results on Soulseek; the YouTube download failed too"))
+		g.svc.WaitLog(t, "YouTube download failed \\(ERROR: .*not a bot")
+		equal(t, len(files(d.q)), 0, "files left in quarantine")
+	})
+	for name, c := range map[string]struct {
+		env  map[string]string
+		link string
+		want string
+	}{
+		"links from elsewhere":         {nil, apple("300"), "No results on Soulseek"},
+		"YOUTUBE_FALLBACK=false":       {map[string]string{"YOUTUBE_FALLBACK": "false"}, "https://youtu.be/musicvideo1", "No results on Soulseek"},
+		"trouble with Sockseek itself": {map[string]string{"SOCKSEEK_API_KEY": "wrong"}, "https://youtu.be/musicvideo1", "Could not submit to the Sockseek daemon"},
+	} {
+		t.Run("does not use YouTube for "+name, func(t *testing.T) {
+			t.Parallel()
+			d := newQuarantine(t)
+			searchPath, calls := fakeYTDLP(t, 1)
+			env := with(with(d.env(), map[string]string{"PATH": searchPath}), c.env)
+			g := newGrabsong(t, gsOptions{env: env, plan: func(mocks.DownloadRequest) mocks.Plan {
+				return mocks.Plan{Outcome: "Failed", FailureReason: "NoSearchResults"}
+			}})
+			equal(t, g.grab(map[string]any{"url": c.link, "wait": 20})["error"], any(c.want))
+			_, err := os.Stat(calls)
+			equal(t, os.IsNotExist(err), true, "yt-dlp was not run")
+		})
+	}
 }
 
 // ----------------------------------------------------------------------------
