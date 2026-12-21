@@ -25,7 +25,7 @@ const (
 
 func terminal(state string) bool { return state == stateDone || state == stateFailed }
 
-// Job is one song being grabbed. It is saved to jobs.json with the same field names the
+// Job is one song or album being grabbed. It is saved to jobs.json with the same field names the
 // Node version used, so existing files load unchanged. Times are Unix milliseconds.
 type Job struct {
 	Key             string `json:"key"`
@@ -45,12 +45,14 @@ type Job struct {
 	SongID          string `json:"songId,omitempty"`
 	ShareID         string `json:"shareId,omitempty"`
 	ShareURL        string `json:"shareUrl,omitempty"`
+
+	Tracks []AlbumTrack `json:"tracks,omitempty"` // albums only; Meta.Title is then the album
 }
 
 func nowMillis() int64 { return time.Now().UnixMilli() }
 
-// store holds the jobs and saves them to disk. Only a job's own pipeline goroutine changes a
-// job, always through update; everyone else reads copies from get and list.
+// store holds the jobs and saves them to disk. Only a job's own pipeline changes a job,
+// always through update; everyone else reads copies from get and list.
 type store struct {
 	file string
 
@@ -195,13 +197,15 @@ func (st *store) load() {
 }
 
 // ensureJob returns the existing job for the link, or starts one. A failed job is restarted
-// when retry is set or RETRY_AFTER_S has passed. When the hourly limit is reached it returns
+// when retry is set or RETRY_AFTER_S has passed; an album with missing tracks only when retry is
+// set. When the hourly limit is reached it returns
 // an unsaved failed job.
 func (s *Server) ensureJob(link Link, retry bool) Job {
 	st := s.jobs
 	st.mu.Lock()
 	existing, ok := st.jobs[link.Key]
 	stale := ok && existing.State == stateFailed && (retry || time.Since(time.UnixMilli(existing.Updated)) > s.cfg.RetryAfter)
+	stale = stale || (ok && retry && existing.partial())
 	if ok && !stale {
 		defer st.mu.Unlock()
 		return *existing
@@ -233,14 +237,18 @@ func (s *Server) ensureJob(link Link, retry bool) Job {
 
 // run runs a job's pipeline and records its failure.
 func (s *Server) run(job *Job) {
-	if err := s.runSong(context.Background(), job); err != nil {
+	pipeline := s.runSong
+	if job.Link.Album {
+		pipeline = s.runAlbum
+	}
+	if err := pipeline(context.Background(), job); err != nil {
 		msg := failureMessage(job.Key, err)
 		s.jobs.update(job, func(j *Job) { j.Error = msg })
 		s.jobs.setState(job, stateFailed)
 	}
 }
 
-// runSong is the pipeline itself.
+// runSong is a single song's pipeline.
 func (s *Server) runSong(ctx context.Context, job *Job) error {
 	st := s.jobs
 	st.setState(job, stateResolving)
@@ -260,10 +268,10 @@ func (s *Server) runSong(ctx context.Context, job *Job) error {
 			return err
 		}
 	}
-	return s.share(ctx, job, song)
+	return s.share(ctx, job, []string{song.ID})
 }
 
-// fetchSong downloads and checks the song, and waits until Navidrome has it.
+// fetchSong downloads and checks a single song, and waits until Navidrome has it.
 func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
 	st := s.jobs
 	st.setState(job, stateDownloading)
@@ -286,18 +294,25 @@ func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
 	}
 
 	st.setState(job, stateScanning)
-	return s.waitForLibrary(ctx, job.Key, job.Meta)
+	songs, err := s.waitForLibrary(ctx, job.Key, []*Meta{job.Meta})
+	if err != nil {
+		return nil, err
+	}
+	if songs[0] == nil {
+		return nil, userErr(s.scanTimeoutMessage())
+	}
+	return songs[0], nil
 }
 
 // share creates the job's share and finishes the job.
-func (s *Server) share(ctx context.Context, job *Job, song *Song) error {
+func (s *Server) share(ctx context.Context, job *Job, songIDs []string) error {
 	s.jobs.setState(job, stateSharing)
-	shareID, shareURL, err := s.createShare(ctx, song)
+	shareID, shareURL, err := s.createShare(ctx, songIDs)
 	if err != nil {
 		return err
 	}
 	s.jobs.update(job, func(j *Job) {
-		j.SongID, j.ShareID, j.ShareURL, j.Error = song.ID, shareID, shareURL, ""
+		j.SongID, j.ShareID, j.ShareURL, j.Error = songIDs[0], shareID, shareURL, ""
 	})
 	s.jobs.setState(job, stateDone)
 	return nil

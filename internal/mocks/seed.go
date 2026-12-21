@@ -27,6 +27,14 @@ var (
 	SeedSpotify = map[string]SpotifyTrack{
 		"4uLU6hMCjMI75M1A2tKUQC": {Artist: "Stub Collective", Title: "Fresh Download", DurationSec: 201, Year: "2025"},
 	}
+	SeedBandcamp = map[string]BandcampPage{
+		"mockingbirds/track/new-single": {Artist: "The Mockingbirds", Year: "2025", Tracks: []BandcampTrack{{Title: "New Single", DurationSec: 120}}},
+		"mockingbirds/album/fixtures": {Artist: "The Mockingbirds", Album: "Fixtures", Year: "2024", Tracks: []BandcampTrack{
+			{Title: "Test Pattern", DurationSec: 187},      // in the library
+			{Title: "Colour Bars", DurationSec: 95},        // downloads
+			{Title: "Unfindable Signal", DurationSec: 142}, // Sockseek finds nothing
+		}},
+	}
 )
 
 func albumTracks() []Track {

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,9 @@ func TestParseLink(t *testing.T) {
 		"https://music.apple.com/us/song/a%2Fb/123":                          "apple-123 https://music.apple.com/us/song/a%252Fb/123",
 		"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC":              "spotify-4uLU6hMCjMI75M1A2tKUQC https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
 		"https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=x": "spotify-4uLU6hMCjMI75M1A2tKUQC https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+		"https://C418.bandcamp.com/track/sweden?from=x":                      "bandcamp-c418.track.sweden https://c418.bandcamp.com/track/sweden",
+		"https://gs.example.com/a-b.bandcamp.com/album/c-d/":                 "bandcamp-a-b.album.c-d https://a-b.bandcamp.com/album/c-d",
+		"https://gs.example.com/https://a-b.bandcamp.com/album/c-d":          "bandcamp-a-b.album.c-d https://a-b.bandcamp.com/album/c-d",
 	}
 	for in, want := range cases {
 		l := parseLink(in)
@@ -23,13 +27,30 @@ func TestParseLink(t *testing.T) {
 			t.Errorf("parseLink(%q) = %+v, want %s", in, l, want)
 		}
 	}
-	for _, bad := range []string{"not a url", "/us/song/x/1", "https://music.apple.com/us/album/x/999", "https://x/usa/song/x/1", "https://x/track/tooshort"} {
+	for _, bad := range []string{"not a url", "/us/song/x/1", "https://music.apple.com/us/album/x/999", "https://x/usa/song/x/1", "https://x/track/tooshort",
+		"https://a.bandcamp.com/", "https://a.bandcamp.com/album/", "https://a.bandcamp.com/album/x%2F..", "https://a.bandcamp.com/merch/x",
+		"https://a.bandcamp.com.evil.test/album/x", "https://a.b.bandcamp.com/album/x", "https://bandcamp.com/album/x"} {
 		if l := parseLink(bad); l != nil {
 			t.Errorf("parseLink(%q) = %+v, want nil", bad, l)
 		}
 	}
 	if l := parsePath("/us/song/x/1", url.Values{}); l == nil || l.Key != "apple-1" {
 		t.Errorf("parsePath: %+v", l)
+	}
+}
+
+func TestSafeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"AC/DC - Back\\Black":    "AC_DC - Back_Black",
+		"../../etc":              "_.._etc",
+		"..":                     "Unknown",
+		"What?\n":                "What__",
+		"Déjà Vu.":               "Déjà Vu",
+		strings.Repeat("é", 200): strings.Repeat("é", 75),
+	} {
+		if got := safeName(in); got != want {
+			t.Errorf("safeName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

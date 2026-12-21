@@ -7,15 +7,27 @@ two modules on their own ports and hostnames:
   `https://navidrome.example.com/share/AbC123` → `https://fxdrome.example.com/share/AbC123`, and
   Discord shows title, artist, album, cover art and (depending on the mode) a player. People who open
   the link are redirected to the real share; `?direct` forces that, `?t=N` picks track N of an album.
-- **grabsong** (port 3001): song links that end up in your library. Swap the host of an Apple Music
-  or Spotify song link, `https://music.apple.com/us/song/x/1798345540` →
+- **grabsong** (port 3001): song links that end up in your library. Put its host in front of a
+  Bandcamp track or album link, `https://artist.bandcamp.com/album/x` →
+  `https://grabsong.example.com/artist.bandcamp.com/album/x`, or swap the host of an Apple Music
+  song or Spotify track link,
+  `https://music.apple.com/us/song/x/1798345540` →
   `https://grabsong.example.com/us/song/x/1798345540`. When Discord unfurls it, grabsong looks the
   song up, checks Navidrome, otherwise downloads it with the Sockseek daemon, waits for Navidrome to
   scan it and creates a share. The embed shows how far it got (green: OK so far, red: failed); the
   link itself redirects to the share once it exists. An HTTP API does the same for Apple Shortcuts.
 
 Spotify metadata comes from Spotify's public embed page (`internal/spotgo`, no API key). It gives
-title, artists, year, length and cover, but no album name.
+title, artists, year, length and cover, but no album name. Bandcamp metadata comes from the data
+embedded in its public pages (`internal/bandcamp`). The audio always comes from Soulseek.
+
+**Albums.** For a Bandcamp album, each track Navidrome does
+not have yet is downloaded separately (three at a time) and saved as
+`<Artist> - <Album>/<NN> - <Title>.<ext>`.
+Tracks already in the library stay where they are. One share covers the whole album. If some tracks
+fail, the rest are shared and the embed says how many are there; the API's `retry=1` tries the missing
+ones again. Without the quarantine, the subfolder needs `SOCKSEEK_OUTPUT_DIR` and Sockseek picks the
+file names.
 
 ## Deploying
 
@@ -95,7 +107,8 @@ Navidrome's `ND_SHAREURL` to fxdrome: Navidrome also uses it for the share playe
 URLs, which fxdrome does not serve.
 
 Check: `curl -A Discordbot https://fxdrome.example.com/share/<id>` and
-`curl -A Discordbot https://grabsong.example.com/us/song/x/<apple track id>`.
+`curl -A Discordbot https://grabsong.example.com/us/song/x/<apple track id>` and
+`curl -A Discordbot https://grabsong.example.com/<artist>.bandcamp.com/album/<album>`.
 
 ## Configuration
 
@@ -121,11 +134,12 @@ stops start-up with every error listed.
 | `GRABSONG_QUARANTINE_DIR`, `GRABSONG_LIBRARY_DIR` | unset | The quarantine and the library folder as navilinks sees them. Unset: no checks, downloads go straight to the library |
 | `ALLOWED_EXTENSIONS`, `MAX_FILE_MB` | audio types, `500` | Quarantine limits |
 | `DURATION_TOLERANCE_S` | `8` | Library matching and the quarantine length check |
-| `MAX_NEW_JOBS_PER_HOUR` | `30` | Cap on new downloads (shared by links and the API) |
+| `MAX_NEW_JOBS_PER_HOUR` | `30` | Cap on new jobs (shared by links and the API). An album is one job, of up to 100 tracks |
 | `START_ON_HUMAN_VISIT` | `false` | Let browsers start downloads, not only link unfurlers |
 | `GRABSONG_REDIRECT_TO_FXDROME` | `false` | Once shared, send Discord's bot to fxdrome for the player embed |
 | `DOWNLOAD_TIMEOUT_S`, `SCAN_TIMEOUT_S`, `RETRY_AFTER_S` | `600`, `180`, `300` | Job timing |
 | `SPOTIFY_URL` | `https://open.spotify.com` | Where the embed page is read (for tests) |
+| `BANDCAMP_URL` | `https://{artist}.bandcamp.com` | Where Bandcamp pages are read (for tests) |
 
 ## HTTP API and Apple Shortcut
 
@@ -136,7 +150,7 @@ All endpoints need `Authorization: Bearer <GRABSONG_API_KEY>` (or `X-API-Key`). 
 - `GET /api/jobs/<id>` (e.g. `apple-1798345540`), `GET /api/jobs` (the 25 most recent).
 
 Answers have `state`, a ready-to-show `message` (`✅ Artist — Title is in your library: <link>`),
-`track`, `shareUrl` and `error`.
+`track`, `shareUrl` and `error`; albums also have `tracks`, with `inLibrary` and `error` for each.
 
 Shortcut: turn on **Show in Share Sheet** (URLs). **Get Contents of URL**:
 `https://grabsong.example.com/api/grab?wait=45`, POST, header `Authorization: Bearer <key>`, JSON body
@@ -146,20 +160,22 @@ background.
 
 ## Development
 
-Needs Go 1.27 (`brew install go`) and ffmpeg. `internal/mocks` fakes Navidrome, Sockseek, iTunes and
-Spotify's embed page (seed data in `internal/mocks/seed.go`).
+Needs Go 1.27 (`brew install go`) and ffmpeg. `internal/mocks` fakes Navidrome, Sockseek, iTunes,
+Spotify's embed page and Bandcamp (seed data in `internal/mocks/seed.go`).
 
 ```sh
 go run ./dev                                    # mocks + navilinks on :3001 (fxdrome), :3002 (grabsong)
 docker compose -f dev/compose.yaml up --build   # the same in Docker
 curl -A Discordbot http://localhost:3001/share/demo1
 curl -A Discordbot http://localhost:3002/us/song/x/222222222
+curl -A Discordbot http://localhost:3002/mockingbirds.bandcamp.com/album/fixtures
 go test ./...                                   # unit tests + HTTP suite (tests/); -race works too
 docker compose -f dev/compose.yaml run --rm --build test   # everything, in Linux
 ```
 
 Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in the library),
-`222222222` (downloads), `333333333` (not found). API key `dev`.
+`222222222` (downloads), `333333333` (not found); Bandcamp `mockingbirds/album/fixtures` (one track of
+each kind) and `mockingbirds/track/new-single`. API key `dev`.
 
 ## Security and limitations
 
@@ -168,12 +184,17 @@ Seeded: shares `demo1`, `nocover`, `album`, `expired`; Apple IDs `111111111` (in
 - Link unfurlers are recognised by User-Agent, which anyone can fake: anyone who knows the grabsong
   host can start downloads and use up the hourly cap (which also blocks the API until it frees).
   Anyone with a share ID can trigger fxdrome encodes.
-- Single songs only; Apple album links work only with `?i=<trackId>`.
+- Albums only from Bandcamp; Apple album links work only with `?i=<trackId>`,
+  Spotify albums not at all.
+- Bandcamp artists with their own domain do not work, even through their `bandcamp.com` address when it
+  redirects there: grabsong does not follow redirects to other hosts.
+- Album tracks can come from different Soulseek users, so their tags may differ and Navidrome may show
+  one album as several.
 - Library matching ignores "(feat. …)" and " - Remaster" suffixes and accents, and compares artist
   words and length, so another edition can count as a match (or be missed and downloaded again).
 - Discord caches embeds: the embed shows the state when it was fetched; the link shows the live state.
 - Depends on unofficial or experimental interfaces: Navidrome's share page markup, Spotify's embed page
-  (`internal/spotgo`), Sockseek's daemon API.
+  (`internal/spotgo`), the data in Bandcamp's pages (`internal/bandcamp`), Sockseek's daemon API.
 - Nothing has been tested against real Discord, Navidrome, Sockseek, Apple or Spotify; all testing
-  used the mocks. The exception: downloads were run through a real Sockseek 4.0.0-beta.9 daemon in its
-  mock-files mode (no Soulseek connection).
+  used the mocks. The exceptions: Bandcamp pages were read from the real site, and
+  downloads were run through a real Sockseek 4.0.0-beta.9 daemon in its mock-files mode (no Soulseek connection).

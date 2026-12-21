@@ -20,12 +20,29 @@ var stageText = map[string]string{
 	stateFailed:      "Failed",
 }
 
-// trackName is "Artist — Title", or "" before the metadata is known.
+// trackName is "Artist — Title" (or "Artist — Album"), or "" before the metadata is known.
 func trackName(j Job) string {
 	if j.Meta == nil {
 		return ""
 	}
 	return j.Meta.Artist + " — " + j.Meta.Title
+}
+
+func trackCount(j Job) string {
+	switch len(j.Tracks) {
+	case 0:
+		return ""
+	case 1:
+		return "1 track"
+	}
+	return fmt.Sprintf("%d tracks", len(j.Tracks))
+}
+
+func inLibraryLine(j Job) string {
+	if j.partial() {
+		return fmt.Sprintf("%d of %d tracks are in your Navidrome library.", j.inLibrary(), len(j.Tracks))
+	}
+	return "In your Navidrome library."
 }
 
 func stageLine(j Job) string {
@@ -52,7 +69,7 @@ func (s *Server) embedHTML(r *http.Request, j Job) string {
 		}
 		title = mark + " " + trackName(j)
 		var info []string
-		for _, part := range []string{m.Album, m.Year, fmtDuration(float64(m.DurationSec))} {
+		for _, part := range []string{m.Album, m.Year, trackCount(j), fmtDuration(float64(m.DurationSec))} {
 			if part != "" {
 				info = append(info, part)
 			}
@@ -62,7 +79,7 @@ func (s *Server) embedHTML(r *http.Request, j Job) string {
 		}
 		switch j.State {
 		case stateDone:
-			lines = append(lines, "In your Navidrome library. Open the link to listen.")
+			lines = append(lines, inLibraryLine(j)+" Open the link to listen.")
 		case stateDownloading:
 			lines = append(lines, "Download started. Open the link in a minute to listen.")
 		case stateFailed:
@@ -79,6 +96,10 @@ func (s *Server) embedHTML(r *http.Request, j Job) string {
 		lines = append(lines, j.Origin)
 	}
 
+	ogType := "music.song"
+	if j.Link.Album {
+		ogType = "music.album"
+	}
 	color := "#3ba55d"
 	if !ok {
 		color = "#ed4245"
@@ -86,7 +107,7 @@ func (s *Server) embedHTML(r *http.Request, j Job) string {
 	ogURL := firstNonEmpty(j.ShareURL, j.Origin, web.SelfBase(r, s.cfg.SelfURL))
 	tags := [][3]string{
 		{"property", "og:site_name", s.cfg.SiteName},
-		{"property", "og:type", "music.song"},
+		{"property", "og:type", ogType},
 		{"property", "og:url", ogURL},
 		{"property", "og:title", title},
 		{"property", "og:description", strings.Join(lines, "\n")},
@@ -139,15 +160,16 @@ a { color: inherit; }
 
 // jobView is a job as the API returns it.
 type jobView struct {
-	OK         bool       `json:"ok"`
-	ID         string     `json:"id"`
-	State      string     `json:"state"`
-	Message    string     `json:"message"`
-	Track      *trackView `json:"track"`
-	ShareURL   *string    `json:"shareUrl"`
-	FxdromeURL *string    `json:"fxdromeUrl"`
-	Error      *string    `json:"error"`
-	UpdatedAt  string     `json:"updatedAt"`
+	OK         bool             `json:"ok"`
+	ID         string           `json:"id"`
+	State      string           `json:"state"`
+	Message    string           `json:"message"`
+	Track      *trackView       `json:"track"`
+	Tracks     []albumTrackView `json:"tracks,omitempty"` // albums only
+	ShareURL   *string          `json:"shareUrl"`
+	FxdromeURL *string          `json:"fxdromeUrl"`
+	Error      *string          `json:"error"`
+	UpdatedAt  string           `json:"updatedAt"`
 }
 
 type trackView struct {
@@ -155,6 +177,13 @@ type trackView struct {
 	Title       string `json:"title"`
 	Album       string `json:"album"`
 	DurationSec int    `json:"durationSec"`
+}
+
+type albumTrackView struct {
+	Artist    string  `json:"artist"`
+	Title     string  `json:"title"`
+	InLibrary bool    `json:"inLibrary"`
+	Error     *string `json:"error"`
 }
 
 func (s *Server) view(j Job) jobView {
@@ -169,6 +198,9 @@ func (s *Server) view(j Job) jobView {
 	}
 	switch j.State {
 	case stateDone:
+		if j.partial() {
+			name = fmt.Sprintf("%s (%d of %d tracks)", name, j.inLibrary(), len(j.Tracks))
+		}
 		v.Message = fmt.Sprintf("✅ %s is in your library: %s", name, j.ShareURL)
 	case stateFailed:
 		v.Message = fmt.Sprintf("❌ %s: %s", name, j.Error)
@@ -177,6 +209,9 @@ func (s *Server) view(j Job) jobView {
 	}
 	if j.Meta != nil {
 		v.Track = &trackView{j.Meta.Artist, j.Meta.Title, j.Meta.Album, j.Meta.DurationSec}
+	}
+	for _, t := range j.Tracks {
+		v.Tracks = append(v.Tracks, albumTrackView{t.Meta.Artist, t.Meta.Title, t.SongID != "", optional(t.Error)})
 	}
 	if j.ShareID != "" && s.cfg.FxdromeURL != "" {
 		v.FxdromeURL = optional(s.cfg.FxdromeURL + "/share/" + j.ShareID)

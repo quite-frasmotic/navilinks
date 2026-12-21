@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -266,17 +267,24 @@ func (n *Navidrome) subsonic(w http.ResponseWriter, q url.Values, method string)
 		}
 		ok(map[string]any{"searchResult3": result})
 	case "createShare":
-		for _, s := range n.songs {
-			if s.ID != q.Get("id") {
-				continue
+		var tracks []Track
+		for _, id := range q["id"] {
+			i := slices.IndexFunc(n.songs, func(s Song) bool { return s.ID == id })
+			if i < 0 {
+				fail(70, "Song not found")
+				return
 			}
-			id := fmt.Sprintf("mockshare%d", n.nextShare)
-			n.nextShare++
-			n.addShare(id, Share{Tracks: []Track{{ID: "tok." + s.ID, Title: s.Title, Artist: s.Artist, Album: s.Album, Duration: float64(s.Duration)}}})
-			ok(map[string]any{"shares": map[string]any{"share": []map[string]string{{"id": id, "url": "http://internal-host/share/" + id}}}})
+			s := n.songs[i]
+			tracks = append(tracks, Track{ID: "tok." + s.ID, Title: s.Title, Artist: s.Artist, Album: s.Album, Duration: float64(s.Duration)})
+		}
+		if len(tracks) == 0 {
+			fail(10, "Missing id")
 			return
 		}
-		fail(70, "Song not found")
+		id := fmt.Sprintf("mockshare%d", n.nextShare)
+		n.nextShare++
+		n.addShare(id, Share{Tracks: tracks})
+		ok(map[string]any{"shares": map[string]any{"share": []map[string]string{{"id": id, "url": "http://internal-host/share/" + id}}}})
 	case "getShares":
 		var list []map[string]string
 		for _, id := range n.order {

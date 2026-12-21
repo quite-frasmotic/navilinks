@@ -162,6 +162,9 @@ func (s *Server) verifyAndMove(ctx context.Context, g grab, download downloaded)
 	}
 
 	dest := filepath.Join(lib, filepath.FromSlash(rel))
+	if g.folder != "" {
+		dest = filepath.Join(lib, g.folder, g.name+"."+ext)
+	}
 	if !inside(lib, dest) {
 		return "", reject("unsafe file name", dest)
 	}

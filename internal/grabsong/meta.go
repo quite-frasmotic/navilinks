@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quite-frasmotic/navilinks/internal/bandcamp"
 	"github.com/quite-frasmotic/navilinks/internal/spotgo"
 )
 
-// Meta is what grabsong knows about a song from Apple or Spotify.
+// Meta is what grabsong knows about a song, or about an album (Title is then its name).
 type Meta struct {
 	Artist      string `json:"artist"`
 	Title       string `json:"title"`
@@ -26,8 +27,11 @@ type Meta struct {
 }
 
 func (s *Server) resolveMeta(ctx context.Context, link Link) (*Meta, error) {
-	if link.Source == "apple" {
+	switch link.Source {
+	case "apple":
 		return s.resolveApple(ctx, link)
+	case "bandcamp":
+		return s.resolveBandcampTrack(ctx, link)
 	}
 	return s.resolveSpotify(ctx, link)
 }
@@ -88,6 +92,55 @@ func (s *Server) resolveSpotify(ctx context.Context, link Link) (*Meta, error) {
 		return nil, userErr("Spotify lookup failed", err.Error())
 	}
 	return &Meta{Artist: t.Artist, Title: t.Title, DurationSec: t.DurationSec, Year: t.Year, Cover: t.Cover}, nil
+}
+
+// bandcampRelease reads the link's Bandcamp page.
+func (s *Server) bandcampRelease(ctx context.Context, link Link) (*bandcamp.Release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	artist, page, _ := strings.Cut(link.ID, "/")
+	release, err := (&bandcamp.Client{BaseURL: s.cfg.BandcampURL}).Release(ctx, artist, page)
+	if err != nil {
+		return nil, userErr("Bandcamp lookup failed", err)
+	}
+	return release, nil
+}
+
+func (s *Server) resolveBandcampTrack(ctx context.Context, link Link) (*Meta, error) {
+	release, err := s.bandcampRelease(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	if len(release.Tracks) != 1 {
+		return nil, userErr("Bandcamp lookup failed", "not a track page")
+	}
+	return trackMeta(release, release.Tracks[0]), nil
+}
+
+// resolveAlbum returns an album and its tracks. Its length is that of all tracks.
+func (s *Server) resolveAlbum(ctx context.Context, link Link) (*Meta, []AlbumTrack, error) {
+	release, err := s.bandcampRelease(ctx, link)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(release.Tracks) == 0 {
+		return nil, nil, userErr("This album has no tracks")
+	}
+	if len(release.Tracks) > maxAlbumTracks {
+		return nil, nil, userErr(fmt.Sprintf("This album has more than %d tracks", maxAlbumTracks))
+	}
+	album := &Meta{Artist: release.Artist, Title: release.Album, Year: release.Year, Cover: release.Cover}
+	var tracks []AlbumTrack
+	for _, t := range release.Tracks {
+		tracks = append(tracks, AlbumTrack{Meta: trackMeta(release, t)})
+		album.DurationSec += t.DurationSec
+	}
+	return album, tracks, nil
+}
+
+func trackMeta(release *bandcamp.Release, t bandcamp.Track) *Meta {
+	return &Meta{Artist: t.Artist, Title: t.Title, Album: release.Album, DurationSec: t.DurationSec,
+		Year: release.Year, Cover: release.Cover}
 }
 
 func getWithTimeout(ctx context.Context, u string, timeout time.Duration) (*http.Response, error) {

@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,9 +58,9 @@ func (s *Server) findInLibrary(ctx context.Context, meta *Meta) (*Song, error) {
 	return best, nil
 }
 
-// createShare shares the song and returns the share ID and its public URL. The URL is built
+// createShare shares the songs and returns the share ID and its public URL. The URL is built
 // here because the one Navidrome returns uses the (internal) request host.
-func (s *Server) createShare(ctx context.Context, song *Song) (id, shareURL string, err error) {
+func (s *Server) createShare(ctx context.Context, songIDs []string) (id, shareURL string, err error) {
 	var res struct {
 		Shares struct {
 			Share []struct {
@@ -67,7 +68,7 @@ func (s *Server) createShare(ctx context.Context, song *Song) (id, shareURL stri
 			} `json:"share"`
 		} `json:"shares"`
 	}
-	if err := s.navidrome.Call(ctx, "createShare", url.Values{"id": {song.ID}}, &res); err != nil {
+	if err := s.navidrome.Call(ctx, "createShare", url.Values{"id": songIDs}, &res); err != nil {
 		return "", "", navidromeErr(err)
 	}
 	if len(res.Shares.Share) == 0 || res.Shares.Share[0].ID == "" {
@@ -77,26 +78,51 @@ func (s *Server) createShare(ctx context.Context, song *Song) (id, shareURL stri
 	return id, s.cfg.NavidromePublicURL + "/share/" + id, nil
 }
 
-// waitForLibrary asks Navidrome to scan (once a minute) until the song shows up.
-func (s *Server) waitForLibrary(ctx context.Context, key string, meta *Meta) (*Song, error) {
+// waitForLibrary asks Navidrome to scan (once a minute) until every wanted song shows up or
+// SCAN_TIMEOUT_S passes. The result has a nil for each song that did not appear.
+func (s *Server) waitForLibrary(ctx context.Context, key string, wanted []*Meta) ([]*Song, error) {
+	songs := make([]*Song, len(wanted))
 	deadline := time.Now().Add(s.cfg.ScanTimeout)
 	var nextScan time.Time
 	for time.Now().Before(deadline) {
 		if time.Now().After(nextScan) {
-			go func() {
-				if err := s.navidrome.Call(ctx, "startScan", nil, nil); err != nil {
-					log.Printf("[%s] startScan: %v", key, err)
-				}
-			}()
+			go s.startScan(ctx, key)
 			nextScan = time.Now().Add(time.Minute)
 		}
 		time.Sleep(s.cfg.ScanPoll)
-		song, err := s.findInLibrary(ctx, meta)
-		if err != nil || song != nil {
-			return song, err
+		if err := s.findMissing(ctx, wanted, songs); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(songs, nil) {
+			break
 		}
 	}
-	return nil, userErr(fmt.Sprintf("Downloaded, but it did not appear in Navidrome within %d s", int(math.Round(s.cfg.ScanTimeout.Seconds()))))
+	return songs, nil
+}
+
+func (s *Server) startScan(ctx context.Context, key string) {
+	if err := s.navidrome.Call(ctx, "startScan", nil, nil); err != nil {
+		log.Printf("[%s] startScan: %v", key, err)
+	}
+}
+
+// findMissing looks up the wanted songs that are still nil in songs.
+func (s *Server) findMissing(ctx context.Context, wanted []*Meta, songs []*Song) error {
+	for i, meta := range wanted {
+		if songs[i] != nil {
+			continue
+		}
+		song, err := s.findInLibrary(ctx, meta)
+		if err != nil {
+			return err
+		}
+		songs[i] = song
+	}
+	return nil
+}
+
+func (s *Server) scanTimeoutMessage() string {
+	return fmt.Sprintf("Downloaded, but it did not appear in Navidrome within %d s", int(math.Round(s.cfg.ScanTimeout.Seconds())))
 }
 
 // ------------------------------------------------------------- matching

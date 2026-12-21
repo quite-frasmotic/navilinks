@@ -27,7 +27,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		web.Text(w, http.StatusMethodNotAllowed, "Method not allowed")
 	case p == "/":
-		web.Text(w, http.StatusOK, "grabsong\nReplace the host of an Apple Music song link with this host.\nExample: "+web.SelfBase(r, s.cfg.SelfURL)+"/us/song/artist-title/123456789")
+		web.Text(w, http.StatusOK, "grabsong\nReplace the host of an Apple Music song link with this host.\nExample: "+web.SelfBase(r, s.cfg.SelfURL)+"/us/song/artist-title/123456789\nFor Bandcamp, put this host in front of the link: "+web.SelfBase(r, s.cfg.SelfURL)+"/artist.bandcamp.com/album/title")
 	default:
 		link := parsePath(p, r.URL.Query())
 		if link == nil {
@@ -78,7 +78,7 @@ func (s *Server) handleLink(w http.ResponseWriter, r *http.Request, link Link) {
 	web.HTML(w, "no-store", s.embedHTML(r, job))
 }
 
-var jobPath = regexp.MustCompile(`^/api/jobs/([a-z]+-[A-Za-z0-9]+)$`)
+var jobPath = regexp.MustCompile(`^/api/jobs/([a-z]+-[A-Za-z0-9._-]+)$`)
 
 // handleAPI serves the HTTP API used by Apple Shortcuts.
 func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +177,7 @@ func (s *Server) handleGrab(w http.ResponseWriter, r *http.Request) {
 
 	link := parseLink(firstNonEmpty(query.Get("url"), input["url"]))
 	if link == nil {
-		web.JSON(w, http.StatusBadRequest, apiError("❌ Unsupported link. Send an Apple Music song link or a Spotify track link."))
+		web.JSON(w, http.StatusBadRequest, apiError("❌ Unsupported link. Send an Apple Music song link, a Spotify track link, or a Bandcamp track or album link."))
 		return
 	}
 	job := s.ensureJob(*link, retry)

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -138,4 +139,63 @@ func m1(m []string) string {
 		return ""
 	}
 	return m[1]
+}
+
+// BandcampTrack is a song on a mock Bandcamp page. Artist is set on compilations only.
+type BandcampTrack struct {
+	Artist, Title string
+	DurationSec   int
+}
+
+// BandcampPage is a track page (one track; Album may be empty) or an album page.
+type BandcampPage struct {
+	Artist, Album string
+	Year          string
+	Tracks        []BandcampTrack
+}
+
+// Bandcamp fakes *.bandcamp.com, with the artist's subdomain as the first path segment.
+type Bandcamp struct {
+	pages map[string]BandcampPage
+}
+
+// NewBandcamp returns a mock with the given pages, keyed "artist/album/slug" or "artist/track/slug".
+func NewBandcamp(pages map[string]BandcampPage) *Bandcamp { return &Bandcamp{pages: pages} }
+
+func (b *Bandcamp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimPrefix(r.URL.Path, "/")
+	page, ok := b.pages[key]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var data map[string]any
+	if strings.Contains(key, "/album/") {
+		items := []map[string]any{}
+		for i, t := range page.Tracks {
+			items = append(items, map[string]any{"@type": "ListItem", "position": i + 1, "item": bandcampRecording(t)})
+		}
+		data = map[string]any{"@type": "MusicAlbum", "name": page.Album, "track": map[string]any{"itemListElement": items}}
+	} else {
+		data = bandcampRecording(page.Tracks[0])
+		if page.Album != "" {
+			data["inAlbum"] = map[string]any{"@type": "MusicAlbum", "name": page.Album}
+		}
+	}
+	data["byArtist"] = map[string]string{"@type": "MusicGroup", "name": page.Artist}
+	data["datePublished"] = "04 Mar " + page.Year + " 00:00:00 GMT"
+	data["image"] = "https://f4.bcbits.com/img/a1_10.jpg"
+	text, _ := json.Marshal(data)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html><html><head><script type="application/ld+json">%s</script></head></html>`, text)
+}
+
+func bandcampRecording(t BandcampTrack) map[string]any {
+	s := t.DurationSec
+	rec := map[string]any{"@type": "MusicRecording", "name": t.Title,
+		"duration": fmt.Sprintf("P%02dH%02dM%02dS", s/3600, s/60%60, s%60)}
+	if t.Artist != "" {
+		rec["byArtist"] = map[string]string{"@type": "MusicGroup", "name": t.Artist}
+	}
+	return rec
 }

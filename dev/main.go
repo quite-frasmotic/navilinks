@@ -5,7 +5,7 @@
 //
 //	fxdrome    http://localhost:3001
 //	grabsong   http://localhost:3002   (API key: dev)
-//	mocks      Navidrome :4533, Sockseek :5030, spotify :8000, iTunes :8001
+//	mocks      Navidrome :4533, Sockseek :5030, spotify :8000, iTunes :8001, Bandcamp :8002
 //
 // EMBED_MODE and GRABSONG_REDIRECT_TO_FXDROME are taken from the environment.
 // Data goes to dev/.data (git-ignored); downloads pass the quarantine into dev/.data/library.
@@ -96,6 +96,7 @@ func main() {
 		"GRABSONG_LIBRARY_DIR":         library,
 		"SPOTIFY_URL":                  "http://127.0.0.1:8000",
 		"APPLE_LOOKUP_URL":             "http://127.0.0.1:8001/lookup",
+		"BANDCAMP_URL":                 "http://127.0.0.1:8002/{artist}",
 		"SOCKSEEK_POLL_MS":             "500",
 		"SCAN_POLL_MS":                 "1000",
 		"START_ON_HUMAN_VISIT":         "true",
@@ -109,7 +110,7 @@ Mock data: internal/mocks/seed.go. Ctrl-C to stop.
 	os.Exit(app.Run(ctx, func(k string) string { return env[k] }, nil))
 }
 
-// startMocks starts the four mock upstreams on their usual ports, with the seed data.
+// startMocks starts the mock upstreams on their usual ports, with the seed data.
 func startMocks(host, outputDir, writeDir string) {
 	nd := mocks.NewNavidrome("dev", "dev", 2)
 	mocks.Seed(nd)
@@ -126,6 +127,7 @@ func startMocks(host, outputDir, writeDir string) {
 		{"sockseek", 5030, sk},
 		{"spotify", 8000, mocks.NewSpotify(mocks.SeedSpotify)},
 		{"itunes", 8001, mocks.NewITunes(mocks.SeedApple)},
+		{"bandcamp", 8002, mocks.NewBandcamp(mocks.SeedBandcamp)},
 	} {
 		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, m.port))
 		if err != nil {
@@ -137,7 +139,7 @@ func startMocks(host, outputDir, writeDir string) {
 			handler.ServeHTTP(w, r)
 		}))
 	}
-	log.Printf("[mock] navidrome :4533  sockseek :5030  spotify :8000  itunes :8001  (on %s)", host)
+	log.Printf("[mock] navidrome :4533  sockseek :5030  spotify :8000  itunes :8001  bandcamp :8002  (on %s)", host)
 }
 
 func firstNonEmpty(values ...string) string {

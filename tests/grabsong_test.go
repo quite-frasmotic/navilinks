@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,21 @@ var appleTracks = map[string]mocks.AppleTrack{
 	"700": {Artist: "The Mockingbirds", Title: "Test Pattern", Album: "Live", DurationSec: 260},
 	"800": {Artist: "Beyonce", Title: "Deja Vu", Album: "B Day", DurationSec: 240},
 }
+
+var bandcampPages = map[string]mocks.BandcampPage{
+	"stub/track/fresh": {Artist: "Stub Collective", Album: "New Stuff", Year: "2025", Tracks: []mocks.BandcampTrack{{Title: "Fresh Download", DurationSec: 201}}},
+	// The first track is in the library already.
+	"mocks/album/fixtures": {Artist: "The Mockingbirds", Album: "Fixtures: A/B", Year: "2024", Tracks: []mocks.BandcampTrack{
+		{Title: "Test Pattern", DurationSec: 187}, {Title: "Colour Bars", DurationSec: 95}, {Artist: "Guest", Title: "Sign/Off", DurationSec: 42},
+	}},
+	"mocks/album/empty": {Artist: "The Mockingbirds", Album: "Empty", Year: "2024"},
+	"mocks/album/huge":  {Artist: "The Mockingbirds", Album: "Huge", Year: "2024", Tracks: make([]mocks.BandcampTrack, 101)},
+}
+
+const (
+	albumURL = "https://mocks.bandcamp.com/album/fixtures"
+	albumJob = "bandcamp-mocks.album.fixtures"
+)
 
 func apple(id string) string { return "https://music.apple.com/us/song/some-slug/" + id }
 
@@ -110,6 +126,7 @@ func newGrabsong(t *testing.T, o gsOptions) *gs {
 		"SOCKSEEK_API_KEY":      "sockseek-key",
 		"SPOTIFY_URL":           serve(t, g.spotify),
 		"APPLE_LOOKUP_URL":      serve(t, g.itunes) + "/lookup",
+		"BANDCAMP_URL":          serve(t, mocks.NewBandcamp(bandcampPages)) + "/{artist}",
 		"GRABSONG_PUBLIC_URL":   gsPublic,
 		"GRABSONG_API_KEY":      apiKey,
 		"GRABSONG_DATA_DIR":     g.dataDir,
@@ -583,6 +600,102 @@ func TestGrabsongPersistence(t *testing.T) {
 		equal(t, j["state"], any("failed"))
 		equal(t, j["error"], any("Interrupted by a restart"))
 		second.svc.WaitLog(t, `\[jobs\] loaded 2`)
+	})
+}
+
+// failing plans downloads that fail for the given titles and succeed otherwise.
+func failing(titles ...string) func(mocks.DownloadRequest) mocks.Plan {
+	return func(r mocks.DownloadRequest) mocks.Plan {
+		if slices.Contains(titles, r.SongQuery.Title) {
+			return mocks.Plan{Outcome: "Failed", FailureReason: "NoSearchResults"}
+		}
+		return mocks.Plan{Outcome: "Succeeded", Ext: "wav"}
+	}
+}
+
+func TestGrabsongBandcamp(t *testing.T) {
+	t.Parallel()
+	t.Run("a track link works like any other song", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{})
+		m := metaTags(botGet(t, g.svc.URL+"/stub.bandcamp.com/track/fresh").Body)
+		equal(t, tag(m, "og:title"), "✅ Stub Collective — Fresh Download")
+		contains(t, tag(m, "og:description"), "New Stuff • 2025 • 3:21")
+		g.waitState("bandcamp-stub.track.fresh", "done")
+		equal(t, get(t, g.svc.URL+"/https://stub.bandcamp.com/track/fresh").Header.Get("Location"), ndPublic+"/share/mockshare1")
+	})
+	t.Run("an album downloads its missing tracks and shares all of them in order", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{env: map[string]string{"SOCKSEEK_OUTPUT_DIR": "/music/grabbed"}})
+		j := g.grab(map[string]any{"url": albumURL, "wait": 10})
+		equal(t, j["state"], any("done"), j["error"])
+		equal(t, j["message"], any("✅ The Mockingbirds — Fixtures: A/B is in your library: "+ndPublic+"/share/mockshare1"))
+		equal(t, len(j["tracks"].([]any)), 3)
+		equal(t, len(g.sk.Submitted()), 2, "downloads")
+		for _, body := range g.sk.Submitted() {
+			contains(t, string(body), `"outputParentDir":"/music/grabbed/The Mockingbirds - Fixtures_ A_B"`)
+		}
+		ids := g.nd.Hits("/rest/createShare")[0].Query["id"]
+		equal(t, len(ids), 3, "shared songs")
+		equal(t, ids[0], "song-1")
+
+		m := metaTags(botGet(t, g.svc.URL+"/mocks.bandcamp.com/album/fixtures").Body)
+		equal(t, tag(m, "og:type"), "music.album")
+		equal(t, tag(m, "og:description"), "2024 • 3 tracks • 5:24\nIn your Navidrome library. Open the link to listen.")
+	})
+	t.Run("an album with a failed track is shared without it, and retry fetches the rest", func(t *testing.T) {
+		t.Parallel()
+		var fixed atomic.Bool
+		g := newGrabsong(t, gsOptions{plan: func(r mocks.DownloadRequest) mocks.Plan {
+			if fixed.Load() {
+				return failing()(r)
+			}
+			return failing("Colour Bars")(r)
+		}})
+		j := g.grab(map[string]any{"url": albumURL, "wait": 10})
+		equal(t, j["state"], any("done"), j["error"])
+		contains(t, j["message"].(string), "(2 of 3 tracks)")
+		missing := j["tracks"].([]any)[1].(map[string]any)
+		equal(t, missing["inLibrary"], any(false))
+		equal(t, missing["error"], any("No results on Soulseek"))
+		contains(t, tag(metaTags(botGet(t, g.svc.URL+"/mocks.bandcamp.com/album/fixtures").Body), "og:description"), "2 of 3 tracks are in your Navidrome library.")
+
+		fixed.Store(true)
+		g.grab(map[string]any{"url": albumURL})
+		equal(t, len(g.sk.Submitted()), 2, "downloads without retry")
+		j = g.grab(map[string]any{"url": albumURL, "retry": true, "wait": 10})
+		notContains(t, j["message"].(string), "of 3 tracks")
+		equal(t, len(g.sk.Submitted()), 3, "downloads after retry")
+	})
+	t.Run("an album fails when none of its tracks can be added", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{plan: failing("Test Pattern", "Colour Bars", "Sign/Off"), env: map[string]string{"DURATION_TOLERANCE_S": "-1"}})
+		equal(t, g.grab(map[string]any{"url": albumURL, "wait": 10})["error"], any("No track could be added: No results on Soulseek"))
+	})
+	t.Run("reports pages that cannot be used", func(t *testing.T) {
+		t.Parallel()
+		g := newGrabsong(t, gsOptions{})
+		for slug, want := range map[string]string{
+			"nope": "Bandcamp lookup failed", "empty": "This album has no tracks", "huge": "This album has more than 100 tracks",
+		} {
+			equal(t, g.grab(map[string]any{"url": "https://mocks.bandcamp.com/album/" + slug, "wait": 5})["error"], any(want))
+		}
+	})
+	t.Run("verified album tracks go into one subfolder, numbered", func(t *testing.T) {
+		if !hasFFprobe {
+			t.Skip("ffprobe not installed")
+		}
+		t.Parallel()
+		d := newQuarantine(t)
+		g := newGrabsong(t, gsOptions{env: d.env(), plan: failing(), write: func(req mocks.DownloadRequest, p string) {
+			os.MkdirAll(filepath.Dir(d.local(p)), 0o755)
+			os.WriteFile(d.local(p), mocks.WAV(float64(*req.SongQuery.Length), 440, 4000), 0o644)
+		}})
+		j := g.grab(map[string]any{"url": albumURL, "wait": 20})
+		equal(t, j["state"], any("done"), j["error"])
+		folder := filepath.Join(d.lib, "The Mockingbirds - Fixtures_ A_B")
+		equal(t, strings.Join(files(d.lib), "\n"), strings.Join([]string{folder, filepath.Join(folder, "02 - Colour Bars.wav"), filepath.Join(folder, "03 - Sign_Off.wav")}, "\n"))
+		equal(t, len(files(d.q)), 0, "files left in quarantine")
 	})
 }
 

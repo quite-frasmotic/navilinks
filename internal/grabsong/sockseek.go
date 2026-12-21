@@ -68,10 +68,13 @@ type jobLifecycle struct {
 	SkipReason      string `json:"skipReason"`
 }
 
-// grab is one song to download.
+// grab is one song to download. Album tracks have a library folder and a file name (without
+// extension); single songs keep the path Sockseek chose.
 type grab struct {
-	key  string // for logs
-	meta *Meta
+	key    string // for logs
+	meta   *Meta
+	folder string
+	name   string
 }
 
 // downloaded is what Sockseek reports about a finished download.
@@ -125,7 +128,7 @@ func (s *Server) songRequest(g grab) jobRequest {
 		Artist: g.meta.Artist, Title: g.meta.Title, Album: g.meta.Album, Length: g.meta.DurationSec,
 	}}}
 	if s.cfg.SockseekOutputDir != "" || s.cfg.SockseekProfile != "" {
-		req.Options = &requestOptions{OutputParentDir: s.cfg.SockseekOutputDir}
+		req.Options = &requestOptions{OutputParentDir: s.outputDir(g.folder)}
 		if s.cfg.SockseekProfile != "" {
 			req.Options.ProfileNames = []string{s.cfg.SockseekProfile}
 		}

@@ -6,28 +6,34 @@ import (
 	"strings"
 )
 
-// Link is a parsed song link.
+// Link is a parsed song or album link.
 type Link struct {
-	Source string `json:"source"`       // apple or spotify
-	ID     string `json:"id"`           // Apple track ID or Spotify track ID
+	Source string `json:"source"`       // apple, spotify or bandcamp
+	ID     string `json:"id"`           // Apple or Spotify track ID, or Bandcamp "artist/album/slug"
 	CC     string `json:"cc,omitempty"` // Apple storefront (country code)
 	Key    string `json:"key"`          // job key, e.g. apple-1798345540
-	Origin string `json:"origin"`       // the original link, rebuilt from validated parts
+	Album  bool   `json:"album,omitempty"`
+	Origin string `json:"origin"` // the original link, rebuilt from validated parts
 }
 
 var (
-	countryCode = regexp.MustCompile(`^[A-Za-z]{2}$`)
-	appleID     = regexp.MustCompile(`^\d{1,20}$`)
-	spotifyID   = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
-	spotifyIntl = regexp.MustCompile(`(?i)^intl-[a-z]{2}$`)
+	countryCode  = regexp.MustCompile(`^[A-Za-z]{2}$`)
+	appleID      = regexp.MustCompile(`^\d{1,20}$`)
+	spotifyID    = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
+	bandcampHost = regexp.MustCompile(`(?i)^([a-z0-9][a-z0-9-]{0,62})\.bandcamp\.com$`)
+	bandcampSlug = regexp.MustCompile(`^[A-Za-z0-9_-]{1,200}$`)
+	spotifyIntl  = regexp.MustCompile(`(?i)^intl-[a-z]{2}$`)
 )
 
-// parseLink accepts the fixed link, the original Apple Music / Spotify link, or just the path.
+// parseLink accepts the fixed link, the original link, or just the path.
 // It returns nil for anything else.
 func parseLink(input string) *Link {
 	u, err := url.Parse(strings.TrimSpace(input))
 	if err != nil || u.Scheme == "" {
 		return nil
+	}
+	if bandcampHost.MatchString(u.Host) { // the host names the artist
+		return parseBandcamp(u.Host, u.EscapedPath())
 	}
 	return parsePath(u.EscapedPath(), u.Query())
 }
@@ -36,14 +42,17 @@ func parseLink(input string) *Link {
 //
 //	Apple:   /{cc}/song/{slug}/{id}, /{cc}/song/{id}, /{cc}/album/{slug}/{albumId}?i={trackId}
 //	Spotify: /track/{id}, /intl-xx/track/{id}
+//	Bandcamp: /{artist}.bandcamp.com/album/{slug}, /{artist}.bandcamp.com/track/{slug},
+//	          both also after "https://"
 //
 // The path is still percent-encoded, as in the original link.
 func parsePath(escapedPath string, query url.Values) *Link {
-	var parts []string
-	for _, p := range strings.Split(escapedPath, "/") {
-		if p != "" {
-			parts = append(parts, p)
-		}
+	parts := splitPath(escapedPath)
+	if len(parts) > 0 && (parts[0] == "https:" || parts[0] == "http:") {
+		parts = parts[1:]
+	}
+	if len(parts) > 0 && bandcampHost.MatchString(parts[0]) {
+		return parseBandcamp(parts[0], strings.Join(parts[1:], "/"))
 	}
 	part := func(i int) string {
 		if i < len(parts) {
@@ -80,6 +89,24 @@ func parsePath(escapedPath string, query url.Values) *Link {
 		return &Link{Source: "spotify", ID: id, Key: "spotify-" + id, Origin: "https://open.spotify.com/track/" + id}
 	}
 	return nil
+}
+
+// parseBandcamp parses an artist's host and the path of an album or track on it.
+func parseBandcamp(host, escapedPath string) *Link {
+	parts := splitPath(escapedPath)
+	if len(parts) != 2 || (parts[0] != "album" && parts[0] != "track") || !bandcampSlug.MatchString(parts[1]) {
+		return nil
+	}
+	artist := strings.ToLower(bandcampHost.FindStringSubmatch(host)[1])
+	page := parts[0] + "/" + strings.ToLower(parts[1])
+	id := artist + "/" + page
+	return &Link{Source: "bandcamp", ID: id, Album: parts[0] == "album",
+		Key: "bandcamp-" + strings.ReplaceAll(id, "/", "."), Origin: "https://" + artist + ".bandcamp.com/" + page}
+}
+
+// splitPath returns the path's non-empty segments.
+func splitPath(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
 }
 
 // encodeURIComponent escapes like JavaScript's function of the same name.
