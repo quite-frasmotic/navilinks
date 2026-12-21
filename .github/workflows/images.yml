@@ -1,5 +1,6 @@
 # On every push to master (and v* tags): run the tests, then build the image and push it to GitHub
-# Container Registry. Pull requests into master run the tests only.
+# Container Registry. Pull requests into master run the tests only. Every Monday master is rebuilt
+# without cache, so the image gets the newest yt-dlp (YouTube breaks old versions).
 #
 #   ghcr.io/quite-frasmotic/navilinks          (Dockerfile)
 #
@@ -12,6 +13,9 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,7 +40,7 @@ jobs:
 
   image:
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -68,5 +72,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

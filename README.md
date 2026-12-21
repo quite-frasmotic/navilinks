@@ -33,8 +33,8 @@ longer than the song. A video link inside a playlist means just that video.
 the video's audio with `yt-dlp` (Opus, as YouTube has it, about 130 kbit/s). It goes through the same
 checks as any other file. For album tracks that YouTube lists as a music video, the song itself is looked
 up on YouTube Music first. Problems with Sockseek itself do not trigger the fallback. It needs the
-quarantine; `YOUTUBE_FALLBACK=false` turns it off. YouTube changes often: if downloads start failing,
-an image with a newer `yt-dlp` is usually the fix.
+quarantine; `YOUTUBE_FALLBACK=false` turns it off. YouTube changes often, so the image is rebuilt every
+week with the newest `yt-dlp`: if downloads start failing, pull `:latest`.
 
 If YouTube asks the server to "confirm you're not a bot", give `yt-dlp` the cookies of a YouTube session
 with `YOUTUBE_COOKIES`: a cookies file in Netscape format, exported as the

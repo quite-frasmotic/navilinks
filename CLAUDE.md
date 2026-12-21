@@ -91,7 +91,8 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
   shared bug can't hide in both.
 - **Images.** `.github/workflows/images.yml` runs the tests, then pushes
   `ghcr.io/quite-frasmotic/navilinks` for amd64/arm64 on every push to `master` (tagged `latest`
-  and `sha-<short>`) and on `v*` tags. Pull requests into `master` run the tests only; other
+  and `sha-<short>`) and on `v*` tags. Every Monday it rebuilds `master` without cache, for a new
+  `yt-dlp`. Pull requests into `master` run the tests only; other
   branches don't trigger CI. `compose.yaml` pulls `:latest`, while
   `dev/compose.yaml` builds locally.
 
