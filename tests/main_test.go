@@ -94,9 +94,7 @@ func (s *service) WaitLog(t *testing.T, pattern string) {
 
 // Stop sends SIGTERM and waits for the process to exit.
 func (s *service) Stop() {
-	if s.cmd.ProcessState == nil {
-		s.cmd.Process.Signal(syscall.SIGTERM)
-	}
+	s.cmd.Process.Signal(syscall.SIGTERM) // fails harmlessly when it already exited
 	<-s.done
 }
 
