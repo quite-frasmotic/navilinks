@@ -220,8 +220,10 @@ func (s *Server) Start() error {
 		if err := checkWritable(c.LibraryDir, "GRABSONG_LIBRARY_DIR"); err != nil {
 			return err
 		}
-		if _, err := exec.LookPath("ffprobe"); err != nil {
-			return fmt.Errorf("grabsong: ffprobe not found (needed for GRABSONG_QUARANTINE_DIR)")
+		for _, tool := range []string{"ffprobe", "ffmpeg"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				return fmt.Errorf("grabsong: %s not found (needed for GRABSONG_QUARANTINE_DIR)", tool)
+			}
 		}
 	} else {
 		log.Print("grabsong: GRABSONG_QUARANTINE_DIR is not set; downloads go into the library unchecked")

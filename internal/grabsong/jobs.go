@@ -259,7 +259,7 @@ func (s *Server) runSong(ctx context.Context, job *Job) error {
 	st.update(job, func(j *Job) { j.Meta = meta })
 
 	st.setState(job, stateChecking)
-	song, err := s.findInLibrary(ctx, meta)
+	song, err := s.findInLibrary(ctx, meta, "")
 	if err != nil {
 		return err
 	}
@@ -276,25 +276,14 @@ func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
 	st := s.jobs
 	st.setState(job, stateDownloading)
 	g := grab{key: job.Key, meta: job.Meta}
-	file, err := s.download(ctx, g, func(sockseekJobID, detail string) {
-		st.update(job, func(j *Job) { j.SockseekJobID, j.Detail = sockseekJobID, detail })
-	})
+	libraryPath, err := s.fetchFromSoulseek(ctx, job, g)
 	if err != nil {
 		return nil, err
 	}
-	st.update(job, func(j *Job) { j.DownloadPath, j.SockseekSkipped = file.path, file.skipped })
-
-	if s.needsCheck(job.Key, file) {
-		st.setState(job, stateVerifying)
-		libraryPath, err := s.verifyAndMove(ctx, g, file)
-		if err != nil {
-			return nil, err
-		}
-		st.update(job, func(j *Job) { j.LibraryPath = libraryPath })
-	}
+	st.update(job, func(j *Job) { j.LibraryPath = libraryPath })
 
 	st.setState(job, stateScanning)
-	songs, err := s.waitForLibrary(ctx, job.Key, []*Meta{job.Meta})
+	songs, err := s.waitForLibrary(ctx, job.Key, []*Meta{job.Meta}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +291,24 @@ func (s *Server) fetchSong(ctx context.Context, job *Job) (*Song, error) {
 		return nil, userErr(s.scanTimeoutMessage())
 	}
 	return songs[0], nil
+}
+
+// fetchFromSoulseek downloads a single song and, with a quarantine, checks it and moves it into
+// the library.
+func (s *Server) fetchFromSoulseek(ctx context.Context, job *Job, g grab) (libraryPath string, err error) {
+	st := s.jobs
+	file, err := s.download(ctx, g, func(sockseekJobID, detail string) {
+		st.update(job, func(j *Job) { j.SockseekJobID, j.Detail = sockseekJobID, detail })
+	})
+	if err != nil {
+		return "", err
+	}
+	st.update(job, func(j *Job) { j.DownloadPath, j.SockseekSkipped = file.path, file.skipped })
+	if !s.needsCheck(job.Key, file) {
+		return "", nil
+	}
+	st.setState(job, stateVerifying)
+	return s.verifyAndMove(ctx, g, file)
 }
 
 // share creates the job's share and finishes the job.

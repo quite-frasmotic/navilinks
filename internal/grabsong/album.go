@@ -66,7 +66,9 @@ func (s *Server) runAlbum(ctx context.Context, job *Job) error {
 	}
 	if job.inLibrary() < len(job.Tracks) {
 		st.setState(job, stateDownloading)
-		s.downloadMissing(ctx, job)
+		if err := s.downloadMissing(ctx, job); err != nil {
+			return err
+		}
 		if err := s.scanForTracks(ctx, job); err != nil {
 			return err
 		}
@@ -74,10 +76,20 @@ func (s *Server) runAlbum(ctx context.Context, job *Job) error {
 	return s.shareAlbum(ctx, job)
 }
 
+// albumToMatch is the album its tracks must be on to count as in the library, so that an album
+// is complete in Navidrome even when some songs are also on a compilation. Any album will do for
+// playlists, and without a quarantine, where the files keep whatever tags they have.
+func (s *Server) albumToMatch(job *Job) string {
+	if s.cfg.QuarantineDir == "" || job.Tracks[0].Meta.Album != job.Meta.Title {
+		return ""
+	}
+	return job.Meta.Title
+}
+
 // matchTracks finds the tracks Navidrome already has.
 func (s *Server) matchTracks(ctx context.Context, job *Job) error {
 	for i, t := range job.Tracks {
-		song, err := s.findInLibrary(ctx, t.Meta)
+		song, err := s.findInLibrary(ctx, t.Meta, s.albumToMatch(job))
 		if err != nil {
 			return err
 		}
@@ -89,7 +101,11 @@ func (s *Server) matchTracks(ctx context.Context, job *Job) error {
 }
 
 // downloadMissing downloads the tracks that are not in the library, a few at a time.
-func (s *Server) downloadMissing(ctx context.Context, job *Job) {
+func (s *Server) downloadMissing(ctx context.Context, job *Job) error {
+	shared, err := s.albumTagsFor(ctx, job.Meta)
+	if err != nil {
+		return err
+	}
 	folder := albumFolder(job.Meta)
 	missing := len(job.Tracks) - job.inLibrary()
 	finished := 0
@@ -105,7 +121,8 @@ func (s *Server) downloadMissing(ctx context.Context, job *Job) {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			g := grab{key: fmt.Sprintf("%s #%d", job.Key, i+1), meta: t.Meta, folder: folder, name: trackFile(i+1, t.Meta)}
+			g := grab{key: fmt.Sprintf("%s #%d", job.Key, i+1), meta: t.Meta, folder: folder, name: trackFile(i+1, t.Meta),
+				tags: &fileTags{albumTags: shared, Artist: t.Meta.Artist, Title: t.Meta.Title, Track: i + 1}}
 			libraryPath, err := s.downloadTrack(ctx, g)
 			s.jobs.updateTrack(job, i, func(t *AlbumTrack) {
 				t.LibraryPath = libraryPath
@@ -120,6 +137,7 @@ func (s *Server) downloadMissing(ctx context.Context, job *Job) {
 	if s.cfg.QuarantineDir != "" {
 		pruneEmptyBelow(filepath.Join(s.cfg.QuarantineDir, folder))
 	}
+	return nil
 }
 
 func (s *Server) downloadTrack(ctx context.Context, g grab) (libraryPath string, err error) {
@@ -143,8 +161,12 @@ func (s *Server) scanForTracks(ctx context.Context, job *Job) error {
 		return nil
 	}
 	s.jobs.setState(job, stateScanning)
-	songs, err := s.waitForLibrary(ctx, job.Key, wanted)
+	songs, err := s.waitForLibrary(ctx, job.Key, wanted, s.albumToMatch(job))
 	if err != nil {
+		return err
+	}
+	// A file that was there before may have other album tags.
+	if err := s.findMissing(ctx, wanted, "", songs); err != nil {
 		return err
 	}
 	for n, song := range songs {
@@ -156,7 +178,20 @@ func (s *Server) scanForTracks(ctx context.Context, job *Job) error {
 			}
 		})
 	}
+	warnIfSplit(job.Key, songs)
 	return nil
+}
+
+func warnIfSplit(key string, songs []*Song) {
+	albums := map[string]bool{}
+	for _, song := range songs {
+		if song != nil {
+			albums[song.AlbumID] = true
+		}
+	}
+	if len(albums) > 1 {
+		log.Printf("[%s] Navidrome shows the new tracks as %d albums", key, len(albums))
+	}
 }
 
 func (s *Server) shareAlbum(ctx context.Context, job *Job) error {

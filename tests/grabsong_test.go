@@ -715,7 +715,9 @@ func TestGrabsongBandcamp(t *testing.T) {
 		j := g.grab(map[string]any{"url": albumURL, "wait": 20})
 		equal(t, j["state"], any("done"), j["error"])
 		folder := filepath.Join(d.lib, "The Mockingbirds - Fixtures_ A_B")
-		equal(t, strings.Join(files(d.lib), "\n"), strings.Join([]string{folder, filepath.Join(folder, "02 - Colour Bars.wav"), filepath.Join(folder, "03 - Sign_Off.wav")}, "\n"))
+		equal(t, strings.Join(files(d.lib), "\n"), strings.Join([]string{folder,
+			filepath.Join(folder, "01 - Test Pattern.flac"), // in the library, but on another album
+			filepath.Join(folder, "02 - Colour Bars.flac"), filepath.Join(folder, "03 - Sign_Off.flac")}, "\n"))
 		equal(t, len(files(d.q)), 0, "files left in quarantine")
 	})
 }

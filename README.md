@@ -31,10 +31,17 @@ longer than the song. A video link inside a playlist means just that video.
 **Albums.** For a Bandcamp album, YouTube Music album or YouTube playlist, each track Navidrome does
 not have yet is downloaded separately (three at a time) and saved as
 `<Artist> - <Album>/<NN> - <Title>.<ext>` (`Various Artists - <Playlist>/…` for mixed playlists).
-Tracks already in the library stay where they are. One share covers the whole album. If some tracks
+Tracks already on that album in the library stay where they are. One share covers the whole album. If some tracks
 fail, the rest are shared and the embed says how many are there; the API's `retry=1` tries the missing
 ones again. Without the quarantine, the subfolder needs `SOCKSEEK_OUTPUT_DIR` and Sockseek picks the
 file names.
+
+So that Navidrome shows one album, grabsong rewrites the tags of album tracks: title, artist, album,
+album artist, track number and date come from the link, genre, composer, lyrics, track gain and cover
+art stay, and everything else is dropped. If Navidrome already has the album, the new tracks get that
+album's artist, date and MusicBrainz ID and join it. The audio is not re-encoded, but WAV and AIFF
+become FLAC, and raw AAC goes into an M4A file. A playlist becomes an album under the playlist's name.
+This needs the quarantine and Navidrome's default `PID.Album`.
 
 ## Deploying
 
@@ -201,8 +208,8 @@ each kind) and `mockingbirds/track/new-single`; YouTube `mockvideo01`, `mockvide
   to its oEmbed API (title and channel only), playlists fail.
 - Bandcamp artists with their own domain do not work, even through their `bandcamp.com` address when it
   redirects there: grabsong does not follow redirects to other hosts.
-- Album tracks can come from different Soulseek users, so their tags may differ and Navidrome may show
-  one album as several.
+- Without the quarantine, album tracks keep the tags of the Soulseek users they come from, and Navidrome
+  may show one album as several.
 - Library matching ignores "(feat. …)" and " - Remaster" suffixes and accents, and compares artist
   words and length, so another edition can count as a match (or be missed and downloaded again).
 - Discord caches embeds: the embed shows the state when it was fetched; the link shows the live state.

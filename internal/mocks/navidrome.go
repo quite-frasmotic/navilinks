@@ -42,6 +42,15 @@ type Song struct {
 	Duration int    `json:"duration"`
 }
 
+// Album is an album in the mock library, for album searches only.
+type Album struct {
+	Name          string         `json:"name"`
+	Artist        string         `json:"artist"`
+	SongCount     int            `json:"songCount"`
+	MusicBrainzID string         `json:"musicBrainzId,omitempty"`
+	ReleaseDate   map[string]int `json:"releaseDate,omitempty"` // year, month, day
+}
+
 // Request is a request the mock received.
 type Request struct {
 	Method string
@@ -61,6 +70,7 @@ type Navidrome struct {
 	covers    map[string]bool
 	mimes     map[string]string
 	songs     []Song
+	albums    []Album
 	pending   []Song // appear in the library on the next startScan
 	scans     int
 	nextShare int
@@ -102,6 +112,9 @@ func (n *Navidrome) addShare(id string, s Share) {
 
 // AddSong puts a song in the library.
 func (n *Navidrome) AddSong(s Song) { n.mu.Lock(); n.songs = append(n.songs, s); n.mu.Unlock() }
+
+// AddAlbum adds an album that searches find by its name.
+func (n *Navidrome) AddAlbum(a Album) { n.mu.Lock(); n.albums = append(n.albums, a); n.mu.Unlock() }
 
 // AddPending adds a song that appears in the library after the next startScan.
 func (n *Navidrome) AddPending(s Song) { n.mu.Lock(); n.pending = append(n.pending, s); n.mu.Unlock() }
@@ -264,6 +277,15 @@ func (n *Navidrome) subsonic(w http.ResponseWriter, q url.Values, method string)
 		result := map[string]any{}
 		if len(found) > 0 {
 			result["song"] = found
+		}
+		var albums []Album
+		for _, a := range n.albums {
+			if q.Get("albumCount") != "0" && strings.Contains(strings.ToLower(a.Name), strings.ToLower(q.Get("query"))) {
+				albums = append(albums, a)
+			}
+		}
+		if len(albums) > 0 {
+			result["album"] = albums
 		}
 		ok(map[string]any{"searchResult3": result})
 	case "createShare":

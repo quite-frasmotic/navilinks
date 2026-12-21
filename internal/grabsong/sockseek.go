@@ -75,6 +75,7 @@ type grab struct {
 	meta   *Meta
 	folder string
 	name   string
+	tags   *fileTags // nil: keep the file's own
 }
 
 // downloaded is what Sockseek reports about a finished download.

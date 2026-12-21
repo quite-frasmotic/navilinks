@@ -20,13 +20,15 @@ type Song struct {
 	Title    string  `json:"title"`
 	Artist   string  `json:"artist"`
 	Album    string  `json:"album"`
+	AlbumID  string  `json:"albumId"`
 	Duration float64 `json:"duration"`
 }
 
-// findInLibrary returns the library song that matches meta best, or nil.
+// findInLibrary returns the library song that matches meta best, or nil. When album is set, only
+// songs on that album count.
 // Titles are compared without "(feat. X)", "[Remix]" and " - 2011 Remaster" style suffixes,
 // artists by shared words, and durations within DURATION_TOLERANCE_S.
-func (s *Server) findInLibrary(ctx context.Context, meta *Meta) (*Song, error) {
+func (s *Server) findInLibrary(ctx context.Context, meta *Meta, album string) (*Song, error) {
 	var res struct {
 		SearchResult3 struct {
 			Song []Song `json:"song"`
@@ -42,6 +44,9 @@ func (s *Server) findInLibrary(ctx context.Context, meta *Meta) (*Song, error) {
 	bestDiff := math.Inf(1)
 	for _, song := range res.SearchResult3.Song {
 		if baseTitle(song.Title) != want || !artistMatches(meta.Artist, song.Artist) {
+			continue
+		}
+		if album != "" && !sameAlbum(song.Album, album) {
 			continue
 		}
 		diff := 0.0
@@ -79,8 +84,8 @@ func (s *Server) createShare(ctx context.Context, songIDs []string) (id, shareUR
 }
 
 // waitForLibrary asks Navidrome to scan (once a minute) until every wanted song shows up or
-// SCAN_TIMEOUT_S passes. The result has a nil for each song that did not appear.
-func (s *Server) waitForLibrary(ctx context.Context, key string, wanted []*Meta) ([]*Song, error) {
+// SCAN_TIMEOUT_S passes. album is as in findInLibrary. The result has a nil for each song that did not appear.
+func (s *Server) waitForLibrary(ctx context.Context, key string, wanted []*Meta, album string) ([]*Song, error) {
 	songs := make([]*Song, len(wanted))
 	deadline := time.Now().Add(s.cfg.ScanTimeout)
 	var nextScan time.Time
@@ -90,7 +95,7 @@ func (s *Server) waitForLibrary(ctx context.Context, key string, wanted []*Meta)
 			nextScan = time.Now().Add(time.Minute)
 		}
 		time.Sleep(s.cfg.ScanPoll)
-		if err := s.findMissing(ctx, wanted, songs); err != nil {
+		if err := s.findMissing(ctx, wanted, album, songs); err != nil {
 			return nil, err
 		}
 		if !slices.Contains(songs, nil) {
@@ -107,12 +112,12 @@ func (s *Server) startScan(ctx context.Context, key string) {
 }
 
 // findMissing looks up the wanted songs that are still nil in songs.
-func (s *Server) findMissing(ctx context.Context, wanted []*Meta, songs []*Song) error {
+func (s *Server) findMissing(ctx context.Context, wanted []*Meta, album string, songs []*Song) error {
 	for i, meta := range wanted {
 		if songs[i] != nil {
 			continue
 		}
-		song, err := s.findInLibrary(ctx, meta)
+		song, err := s.findInLibrary(ctx, meta, album)
 		if err != nil {
 			return err
 		}
