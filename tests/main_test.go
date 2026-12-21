@@ -127,8 +127,24 @@ func run(t *testing.T, env map[string]string, args ...string) *service {
 	return s
 }
 
-// start runs one module on a free port and waits until it answers /healthz.
+// start runs one module on a free port and waits until it answers /healthz. Another process can
+// take the port first; then it tries again.
 func start(t *testing.T, module string, env map[string]string) *service {
+	t.Helper()
+	for range 5 {
+		s := startOnce(t, module, env)
+		if s.healthy(t) {
+			return s
+		}
+		if !strings.Contains(s.Logs(), "address already in use") {
+			t.Fatalf("%s exited early:\n%s", module, s.Logs())
+		}
+	}
+	t.Fatalf("found no free port for %s", module)
+	return nil
+}
+
+func startOnce(t *testing.T, module string, env map[string]string) *service {
 	t.Helper()
 	port := freePort(t)
 	full := map[string]string{"MODULES": module, strings.ToUpper(module) + "_PORT": fmt.Sprint(port)}
@@ -137,10 +153,16 @@ func start(t *testing.T, module string, env map[string]string) *service {
 	}
 	s := run(t, full)
 	s.URL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	return s
+}
+
+// healthy waits until the service answers /healthz, or returns false when it exits.
+func (s *service) healthy(t *testing.T) (ok bool) {
+	t.Helper()
 	until(t, "healthy", func() bool {
 		select {
 		case <-s.done:
-			t.Fatalf("%s exited early:\n%s", module, s.Logs())
+			return true
 		default:
 		}
 		res, err := http.Get(s.URL + "/healthz")
@@ -148,9 +170,10 @@ func start(t *testing.T, module string, env map[string]string) *service {
 			return false
 		}
 		res.Body.Close()
-		return res.StatusCode == 200
+		ok = res.StatusCode == 200
+		return ok
 	})
-	return s
+	return ok
 }
 
 func freePort(t *testing.T) int {
