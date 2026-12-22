@@ -102,7 +102,7 @@ Existing library files are never overwritten. This does not catch files crafted 
 Navidrome's or ffmpeg's parsers; keeping those updated is the defence there.
 
 **Sockseek profile** (recommended), so wrong file types and lengths are not downloaded at all. In
-`sockseek.conf`, then set `SOCKSEEK_PROFILE: navilinks`:
+`sockseek.conf`, then set `SOCKSEEK_PROFILE=navilinks` in `.env`:
 
 ```ini
 [navilinks]
@@ -141,8 +141,8 @@ Check: `curl -A Discordbot https://fxdrome.example.com/share/<id>` and
 
 ## Configuration
 
-Set in `compose.yaml` / `.env`. `MODULES=fxdrome` or `grabsong` runs one module; a configuration error
-stops start-up with every error listed.
+Set in `.env`, which `compose.yaml` passes to the container whole. `MODULES=fxdrome` or `grabsong`
+runs one module; a configuration error stops start-up with every error listed.
 
 | Variable | Default | |
 |---|---|---|
