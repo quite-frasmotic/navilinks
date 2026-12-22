@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-// The seed data used by `go run ./dev`. The IDs are documented in the README.
+// The seed data used by `go run ./dev`.
 var (
 	SeedShares = map[string]Share{
 		"demo1":   {Description: "Shared from the mock", Tracks: []Track{{ID: "tok.demo1", Title: "Test Pattern", Artist: "The Mockingbirds", Album: "Fixtures", Duration: 187}}},

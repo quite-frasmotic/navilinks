@@ -8,7 +8,7 @@ modules on two ports: **fxdrome** (3000, OpenGraph embeds for Navidrome share li
 Navidrome share, plus an HTTP API). `internal/spotgo` reads Spotify's embed page for song metadata
 (no album name), `internal/bandcamp` the ld+json in Bandcamp's pages,
 `internal/youtube` the JSON in YouTube's watch pages and YouTube Music's playlist pages. README.md
-covers deployment and every environment variable.
+covers deployment and the main environment variables.
 
 ## Commands
 
@@ -107,7 +107,3 @@ in the scratchpad. The video and quarantine tests are skipped without ffmpeg/ffp
 - The container runs as `PUID:PGID` with no entrypoint script; fix permission problems through host
   ownership, not an entrypoint.
 - The repo is public: use `example.com` hostnames in docs and examples, never real ones.
-- Nothing has been tested against real Discord, Navidrome, Apple or Spotify, only the mocks. Sockseek
-  was tested only in its mock-files mode, without Soulseek.
-  Say so when reporting results, and give `curl -A Discordbot https://<host>/...` checks the
-  maintainer can run on the server.
