@@ -1017,6 +1017,15 @@ func TestGrabsongQuarantine(t *testing.T) {
 		g.svc.WaitLog(t, `verified \(wav, pcm_s16le, 201 s\)`)
 	})
 
+	t.Run("moves a file Sockseek saved without a folder into the library folder itself", func(t *testing.T) {
+		t.Parallel()
+		d := newQuarantine(t)
+		job, _ := grabWith(t, d, qCase{downloadPath: skOut + "/Fresh Download.wav"})
+		equal(t, job["state"], any("done"), job["error"])
+		_, err := os.Stat(filepath.Join(d.lib, "Fresh Download.wav"))
+		equal(t, err, nil, "moved file")
+	})
+
 	for _, c := range []struct {
 		name string
 		c    qCase

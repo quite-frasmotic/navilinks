@@ -261,7 +261,7 @@ func (s *Server) moveToLibrary(key, source, rel string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", userErr("Could not move the file into the library", err)
 	}
-	if real, err := filepath.EvalSymlinks(filepath.Dir(dest)); err != nil || !inside(root, real) {
+	if real, err := filepath.EvalSymlinks(filepath.Dir(dest)); err != nil || (real != root && !inside(root, real)) {
 		return "", userErr("Download rejected: unsafe folder name", dest)
 	}
 	if _, err := os.Lstat(dest); err == nil {
